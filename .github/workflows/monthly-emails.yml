@@ -2,8 +2,8 @@ name: Monthly emails
 on:
   schedule:
     - cron: "0 15 16 * *"   # 16th: first reminder to students (15:00 UTC = 9 AM CST)
-    - cron: "0 15 19 * *"   # 19th: second reminder to students, 3 days before the 22nd
-    - cron: "0 15 22 * *"   # 22nd: approval email to the supervisor
+    - cron: "0 15 19 * *"   # 19th: second reminder to students AND first summary to the supervisor
+    - cron: "0 15 22 * *"   # 22nd: final approval email to the supervisor
   workflow_dispatch:
     inputs:
       mode:
@@ -24,9 +24,18 @@ jobs:
         with:
           node-version: 20
       - run: npm install --prefix scripts --no-audit --no-fund
-      - run: node scripts/send-emails.mjs "$MODE"
+      - name: Student reminder (16th, 19th, or manual)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'students' || github.event.schedule == '0 15 16 * *' || github.event.schedule == '0 15 19 * *' }}
+        run: node scripts/send-emails.mjs students
         env:
-          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event.schedule == '0 15 22 * *' && 'admin' || 'students') }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          MAIL_WEBHOOK_URL: ${{ secrets.MAIL_WEBHOOK_URL }}
+          MAIL_WEBHOOK_SECRET: ${{ secrets.MAIL_WEBHOOK_SECRET }}
+      - name: Supervisor summary (19th, 22nd, or manual)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'admin' || github.event.schedule == '0 15 19 * *' || github.event.schedule == '0 15 22 * *' }}
+        run: node scripts/send-emails.mjs admin
+        env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           MAIL_WEBHOOK_URL: ${{ secrets.MAIL_WEBHOOK_URL }}
