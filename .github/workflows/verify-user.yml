@@ -1,0 +1,20 @@
+name: Verify a student's email
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: "Email address of the student account to mark as verified"
+        required: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --prefix scripts --no-audit --no-fund
+      - run: node scripts/verify-user.mjs
+        env:
+          EMAIL: ${{ inputs.email }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

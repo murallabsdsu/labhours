@@ -66,3 +66,6 @@ One-time setup:
 4. Test: GitHub repo > **Actions > Monthly emails > Run workflow**, pick `admin`, leave **dry run** ticked, run, and read the log. Run again with dry run unticked to send a real email.
 
 Notes: GitHub pauses scheduled workflows after 60 days with no repo activity, so re-enable it in the Actions tab if emails stop. Scheduled runs can start a few minutes late.
+
+## A student never gets the verification email
+Some school mail systems block or quarantine the sign-in system's email. Fix: GitHub repo > **Actions > Verify a student's email > Run workflow**, type the student's email, run. The student then clicks **I verified my email** on the page. Only do this when you know the address belongs to that student.
