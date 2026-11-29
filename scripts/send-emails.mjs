@@ -22,7 +22,8 @@ const entries = (await db.collection("entries").get()).docs.map((d) => d.data())
 
 if (mode === "admin") {
   const byUid = {};
-  entries.forEach((e) => { if (e.status !== "pending" || !users[e.uid]) return; const h = hoursOf(e); if (!h) return; const o = byUid[e.uid] || (byUid[e.uid] = { name: users[e.uid].name, n: 0, hours: 0 }); o.n++; o.hours += h; });
+  entries.forEach((e) => { if (e.status !== "pending" || !users[e.uid]) return; const h = hoursOf(e); if (!h) return; const o = byUid[e.uid] || (byUid[e.uid] = { name: users[e.uid].name, n: 0, hours: 0, items: [] }); o.n++; o.hours += h; o.items.push({ date: e.date, start: e.start, end: e.end, hours: h, where: [e.loc, e.place].filter(Boolean).join(": "), task: e.task || "" }); });
+  Object.values(byUid).forEach((o) => o.items.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)));
   const rows = Object.values(byUid).sort((a, b) => a.name.localeCompare(b.name)).map((r) => ({ ...r, hours: r2(r.hours) }));
   const m = adminEmail(rows, cyc, SITE);
   const admins = await db.collection("admins").get();
