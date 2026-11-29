@@ -1,7 +1,8 @@
 name: Monthly emails
 on:
   schedule:
-    - cron: "0 15 19 * *"   # 19th, 3 days before the 22nd: reminder to students (15:00 UTC = 9 AM CST)
+    - cron: "0 15 16 * *"   # 16th: first reminder to students (15:00 UTC = 9 AM CST)
+    - cron: "0 15 19 * *"   # 19th: second reminder to students, 3 days before the 22nd
     - cron: "0 15 22 * *"   # 22nd: approval email to the supervisor
   workflow_dispatch:
     inputs:
@@ -25,7 +26,7 @@ jobs:
       - run: npm install --prefix scripts --no-audit --no-fund
       - run: node scripts/send-emails.mjs "$MODE"
         env:
-          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event.schedule == '0 15 19 * *' && 'students' || 'admin') }}
+          MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (github.event.schedule == '0 15 22 * *' && 'admin' || 'students') }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           MAIL_WEBHOOK_URL: ${{ secrets.MAIL_WEBHOOK_URL }}

@@ -51,7 +51,7 @@ GitHub Pages on a free plan needs a public repo. That is safe: the repo holds co
 
 ## Monthly emails (free, runs on GitHub Actions)
 
-- The **19th**: each approved student gets a reminder to update hours (3 days before the 22nd).
+- The **16th** and the **19th**: each approved student gets a reminder to update hours (the 19th is 3 days before the 22nd).
 - The **22nd**: each supervisor in `admins` gets one summary with a student-by-student table and a button to the Dashboard.
 - Sent at 15:00 UTC (9 AM Central standard time). The hours cycle is the 23rd to the 22nd.
 
