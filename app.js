@@ -1,4 +1,4 @@
-import * as F from "./fb.js?v=21";
+import * as F from "./fb.js?v=22";
 const { auth, db } = F;
 
 const DEF_LOCS = ["Lab", "Greenhouse", "Field", "Computer or office", "Other"];
@@ -21,7 +21,8 @@ const dayDiff = (a, b) => Math.round((parseD(a) - parseD(b)) / 86400000);
 const NAME_RE = /^[A-Za-z][A-Za-z .'-]{0,39}$/;
 
 let me = null, isAdmin = false, profile = null, view = "dash", month = todayS.slice(0, 7);
-let locations = DEF_LOCS.slice(), entries = [], users = {}, unsubs = [];
+let locations = DEF_LOCS.slice(), entries = [], timeoff = [], users = {}, unsubs = [];
+let tf = { wk: "", date: "", hours: "", discussed: false, dnote: "", note: "" }, declId = null, declNote = "";
 let busy = false, editingId = null, selLoc = "", armed = null, armTimer = null;
 let fStudent = "all", fStatus = "all", returningId = null, returnNote = "", addOpen = false, addErr = "";
 let addForm = { uid: "", date: "", start: "", end: "", loc: "", place: "", task: "", approve: true, extra: {} };
@@ -79,6 +80,16 @@ const rows = () => entries.map((e) => norm(e.id, e.data)).filter(Boolean);
 const apprH = (r) => (r.status === "approved" ? r.hours : 0);
 const pendH = (r) => (r.status === "approved" ? 0 : r.hours);
 const capOf = (uid) => (users[uid] && users[uid].cap) || 0;
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const toffs = () => timeoff.map((t) => { const d = t.data || {}; return { id: t.id, uid: String(d.uid || ""), fromWeek: String(d.fromWeek || ""), toDate: String(d.toDate || ""), hours: Number(d.hours) || 0, discussed: d.discussed === true, dnote: String(d.discussedNote || "").slice(0, 200), note: String(d.note || "").slice(0, 300), status: ["approved", "declined"].includes(d.status) ? d.status : "pending", adminNote: String(d.adminNote || "").slice(0, 300) }; }).filter((t) => t.uid && ISO.test(t.fromWeek) && ISO.test(t.toDate) && t.hours > 0);
+/* extra hours = hours above the weekly limit, per Monday-to-Sunday week; time off draws from one week's extra */
+function weekBank(uid) {
+  const cap = capOf(uid), W = {}, U = {};
+  rows().filter((r) => r.uid === uid && r.status !== "returned").forEach((r) => { const k = mondayOf(r.date); W[k] = (W[k] || 0) + r.hours; });
+  toffs().filter((t) => t.uid === uid && t.status !== "declined").forEach((t) => { U[t.fromWeek] = (U[t.fromWeek] || 0) + t.hours; });
+  return Array.from(new Set(Object.keys(W).concat(Object.keys(U)))).sort().reverse().map((k) => { const worked = r2(W[k] || 0), extra = cap ? r2(Math.max(0, worked - cap)) : 0, used = r2(U[k] || 0); return { wk: k, worked, extra, used, left: r2(Math.max(0, extra - used)) }; });
+}
+const bankLeft = (uid) => r2(weekBank(uid).reduce((a, b) => a + b.left, 0));
 const weekHours = (uid, date, skipId) => r2(rows().filter((r) => r.uid === uid && r.id !== skipId && mondayOf(r.date) === mondayOf(date)).reduce((a, r) => a + r.hours, 0));
 const whereOf = (r) => ((r.loc || "") + (r.loc && r.place ? ": " : "") + (r.place || "")) || "Not given";
 const pill = (r) => r.status === "approved" ? '<span class="pill ok">Approved</span>' : r.status === "returned" ? '<span class="pill bad">Returned</span>' : '<span class="pill warn">Waiting for approval</span>';
@@ -122,7 +133,7 @@ function renderAuth() {
 
 /* ---------- session ---------- */
 F.onAuthStateChanged(auth, async (u) => {
-  clearSubs(); me = u; isAdmin = false; profile = null; entries = []; users = {}; banner("");
+  clearSubs(); me = u; isAdmin = false; profile = null; entries = []; timeoff = []; users = {}; banner("");
   if (!u) { renderAuth(); return; }
   if (!u.emailVerified) { renderVerify(u); return; }
   startSession(u);
@@ -136,7 +147,7 @@ function renderVerify(u) {
   $("vf-re").onclick = async () => { try { await F.sendEmailVerification(u); toast("Verification email sent"); } catch (e) { $("vf-e").textContent = errMsg(e); } };
 }
 async function startSession(u) {
-  clearSubs(); isAdmin = false; profile = null; entries = []; users = {};
+  clearSubs(); isAdmin = false; profile = null; entries = []; timeoff = []; users = {};
   $("main").innerHTML = '<p class="empty">Loading…</p>';
   try { const a = await F.getDoc(F.doc(db, "admins", u.uid)); isAdmin = a.exists(); } catch (e) { isAdmin = false; }
   unsubs.push(F.onSnapshot(F.doc(db, "settings", "main"), (s) => {
@@ -161,12 +172,14 @@ async function startSession(u) {
     unsubs.push(F.onSnapshot(F.doc(db, "adminProfile", u.uid), (s) => { adminProf = s.exists() ? s.data() || {} : {}; if (view !== "prof") render(); }, () => {}));
     unsubs.push(F.onSnapshot(F.collection(db, "adminNotes"), (s) => { notes = {}; s.docs.forEach((d) => { notes[d.id] = String((d.data() || {}).text || ""); }); render(); }, () => {}));
     unsubs.push(F.onSnapshot(F.collection(db, "entries"), (s) => { entries = s.docs.map((d) => ({ id: d.id, data: d.data() })); render(); }, onErr));
+    unsubs.push(F.onSnapshot(F.collection(db, "timeoff"), (s) => { timeoff = s.docs.map((d) => ({ id: d.id, data: d.data() })); render(); }, () => {}));
   } else {
     unsubs.push(F.onSnapshot(F.doc(db, "users", u.uid), (s) => {
       if (!s.exists()) { profile = { missing: true }; const dn = (u.displayName || "").trim(); if (NAME_RE.test(dn) && !autoMade) { autoMade = true; F.setDoc(F.doc(db, "users", u.uid), { email: u.email || "", requestedName: dn, approved: false, createdAt: F.serverTimestamp() }).catch(() => { autoMade = false; }); } } else { const x = s.data(); profile = { approved: x.approved === true, name: x.name || "", requested: x.requestedName || "", denied: x.denied === true && x.approved !== true, info: (x.info && typeof x.info === "object") ? x.info : {}, cap: Number(x.weeklyCap) > 0 ? Number(x.weeklyCap) : 0 }; if (profile.approved) users[u.uid] = { name: profile.name, approved: true, cap: profile.cap }; }
       render();
     }, onErr));
     unsubs.push(F.onSnapshot(F.query(F.collection(db, "entries"), F.where("uid", "==", u.uid)), (s) => { entries = s.docs.map((d) => ({ id: d.id, data: d.data() })); render(); }, onErr));
+    unsubs.push(F.onSnapshot(F.query(F.collection(db, "timeoff"), F.where("uid", "==", u.uid)), (s) => { timeoff = s.docs.map((d) => ({ id: d.id, data: d.data() })); render(); }, () => {}));
   }
 }
 function onErr(e) { banner(e && e.code === "permission-denied" ? "You don't have access to this data." : "Could not load the log. Reload the page."); }
@@ -222,7 +235,7 @@ function render() {
     if (!profile.approved) { $("main").innerHTML = `<div class="card narrow"><h2>Waiting for the supervisor</h2><p class="muted">Your account (${esc(me.email)}) was created. When the lab supervisor approves it, this page will show your log form. You can close this page and come back later.</p></div>`; return; }
     drawTabs([["dash", "My hours"], ["prof", "Profile"]]);
     if (view === "prof") { const ae2 = document.activeElement; if (!(ae2 && ae2.closest && ae2.closest("#main") && /INPUT/.test(ae2.tagName))) renderProfile(); return; }
-    const ae = document.activeElement; if (ae && ae.closest && ae.closest("#log-wrap") && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { renderMineOnly(); return; }
+    const ae = document.activeElement; if (ae && ae.closest && ae.closest("#log-wrap, #bank") && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { renderMineOnly(); return; }
     renderStudent();
   }
 }
@@ -238,16 +251,19 @@ function renderStudent() {
     <h2 id="f-title">${editingId ? "Edit entry" : "Add your work"}</h2>
     <div class="row2"><label>Your name<input value="${esc(profile.name)}" disabled></label><label>${esc(core.date.label)}<input id="f-date" type="date" max="${todayS}" value="${todayS}"></label></div>
     <div class="row3"><label>${esc(core.start.label)}<input id="f-start" type="time"></label><label>${esc(core.end.label)}<input id="f-end" type="time"></label><div class="lab"><small>Hours</small><div class="hours-out" id="f-hours">0 h</div></div></div>
+    <label id="f-extra-wrap" hidden style="flex-direction:row;align-items:flex-start;gap:8px"><input id="f-extra" type="checkbox"><span id="f-extra-txt"></span></label>
     ${core.loc.on ? `<div class="lab" role="radiogroup"><span>${esc(core.loc.label)}</span>${core.loc.hint ? `<small>${esc(core.loc.hint)}</small>` : ""}<div class="chips" id="f-loc"></div></div>` : ""}
     ${core.place.on ? `<label>${esc(core.place.label)}${core.place.hint ? `<small>${esc(core.place.hint)}</small>` : ""}<input id="f-place" maxlength="80" autocomplete="off"></label>` : ""}
     ${fields.map((f) => fieldHtml(f, "x-", null)).join("")}
     ${core.task.on ? `<label>${esc(core.task.label)}${core.task.hint ? `<small>${esc(core.task.hint)}</small>` : ""}<textarea id="f-task" maxlength="600"></textarea></label>` : ""}
     <div class="err" id="f-err" role="alert"></div>
     <div class="btnrow"><button class="btn primary" id="f-submit" type="submit">${editingId ? "Save changes" : "Save entry"}</button><button class="btn" id="f-cancel" type="button" ${editingId ? "" : "hidden"}>Cancel</button></div></form>
-    <div class="card" id="mine"></div></div>`;
-  fillLocs(); renderMineOnly();
-  const calc = () => { const s = $("f-start").value, e = $("f-end").value; const m = s && e ? toMin(e) - toMin(s) : 0; $("f-hours").textContent = m > 0 ? fh(m / 60) + " h" : "0 h"; };
-  $("f-start").oninput = calc; $("f-end").oninput = calc;
+    <div class="card" id="mine"></div></div><div class="card" id="bank"></div>`;
+  fillLocs(); renderMineOnly(); renderBank();
+  const calc = () => { const s = $("f-start").value, e = $("f-end").value; const m = s && e ? toMin(e) - toMin(s) : 0; $("f-hours").textContent = m > 0 ? fh(m / 60) + " h" : "0 h";
+    const d = $("f-date").value, cap = capOf(me.uid), have = ISO.test(d) ? weekHours(me.uid, d, editingId) : 0, over = cap && m > 0 && ISO.test(d) && have + m / 60 > cap + 0.0001;
+    $("f-extra-wrap").hidden = !over; if (over) $("f-extra-txt").textContent = "This puts you " + fh(have + m / 60 - cap) + " h over your " + fh(cap) + " h weekly limit for the week of " + shortDate(mondayOf(d)) + ". Tick this box if you really worked these extra hours. You can later ask to take that time off."; else $("f-extra").checked = false; };
+  $("f-start").oninput = calc; $("f-end").oninput = calc; $("f-date").oninput = calc;
   $("f-cancel").onclick = () => { editingId = null; selLoc = ""; renderStudent(); };
   $("f").onsubmit = submitStudent;
   if ($("f-loc")) $("f-loc").onclick = (ev) => { const b = ev.target.closest("[data-loc]"); if (!b) return; selLoc = b.dataset.loc; fillLocs(); };
@@ -268,7 +284,7 @@ function overlapMsg(uid, date, start, end, skipId) {
 function capMsg(uid, date, h, skipId) {
   const cap = capOf(uid); if (!cap) return "";
   const have = weekHours(uid, date, skipId);
-  return have + h > cap + 0.0001 ? "Your weekly limit is " + fh(cap) + " h. You already have " + fh(have) + " h logged for the week of " + shortDate(mondayOf(date)) + ", so this entry would go over it. Ask the lab supervisor if you need extra hours." : "";
+  return have + h > cap + 0.0001 ? "Your weekly limit is " + fh(cap) + " h. You already have " + fh(have) + " h logged for the week of " + shortDate(mondayOf(date)) + ", so this entry would go over it. If you really worked these extra hours, tick the box under the times to log them as extra hours." : "";
 }
 async function submitStudent(ev) {
   ev.preventDefault(); if (busy) return; refreshToday();
@@ -288,7 +304,7 @@ async function submitStudent(ev) {
   else if (needsPlace() && v.place.length < 2) err.textContent = "Fill in \"" + core.place.label + "\".";
   else if (needsTask() && v.task.length < 2) err.textContent = "Fill in \"" + core.task.label + "\".";
   else if (extraErr(readExtra("x-"))) err.textContent = extraErr(readExtra("x-"));
-  else err.textContent = overlapMsg(me.uid, v.date, v.start, v.end, editingId) || capMsg(me.uid, v.date, m / 60, editingId);
+  else { err.textContent = overlapMsg(me.uid, v.date, v.start, v.end, editingId); if (!err.textContent) { const cm = capMsg(me.uid, v.date, m / 60, editingId); if (cm && !($("f-extra") && $("f-extra").checked)) err.textContent = cm; } }
   if (err.textContent) return;
   busy = true; $("f-submit").disabled = true;
   const body = { uid: me.uid, date: v.date, start: v.start, end: v.end, hours: r2(m / 60), loc: v.loc, place: v.place, task: v.task, extra: extraBody(readExtra("x-")), status: "pending" };
@@ -320,6 +336,45 @@ function renderMineOnly() {
     armed = null; clearTimeout(armTimer);
     try { await F.deleteDoc(F.doc(db, "entries", id)); if (editingId === id) editingId = null; toast("Entry deleted"); } catch (er) { toast(errMsg(er)); }
   };
+}
+function renderBank() {
+  const box = $("bank"); if (!box) return;
+  const cap = capOf(me.uid), B = weekBank(me.uid), mine = toffs().filter((t) => t.uid === me.uid).sort((a, b) => b.toDate.localeCompare(a.toDate));
+  const sum = (f) => r2(mine.filter(f).reduce((a, t) => a + t.hours, 0));
+  const earned = r2(B.reduce((a, b) => a + b.extra, 0)), okH = sum((t) => t.status === "approved"), wtH = sum((t) => t.status === "pending"), avail = r2(B.reduce((a, b) => a + b.left, 0));
+  let h = `<div class="mhead"><h2>Extra hours and time off</h2><div class="stats"><span>Extra worked <b class="mono">${fh(earned)} h</b></span><span>Time off approved <b class="mono">${fh(okH)} h</b></span><span>Waiting <b class="mono">${fh(wtH)} h</b></span><span>Still available <b class="mono">${fh(avail)} h</b></span></div></div>`;
+  if (!cap) { box.innerHTML = h + '<p class="muted" style="margin-top:8px">Your supervisor has not set a weekly hour limit for you, so extra hours are not counted. Ask your supervisor if you need this.</p>'; return; }
+  h += `<p class="muted" style="margin:6px 0 12px">Hours above your weekly limit (${fh(cap)} h) are extra hours. You are paid for them. You can ask to take the same number of hours off on a later day. The supervisor approves each request.</p>`;
+  const shown = B.filter((b, i) => i < 12 || b.left > 0);
+  h += shown.length ? `<div class="scroll"><table><thead><tr><th>Week of</th><th class="n">Worked</th><th class="n">Limit</th><th class="n">Extra</th><th class="n">Used for time off</th><th class="n">Left</th></tr></thead><tbody>${shown.map((b) => `<tr><td class="mono">${esc(shortDate(b.wk))}</td><td class="n mono">${fh(b.worked)}</td><td class="n mono">${fh(cap)}</td><td class="n mono">${b.extra ? `<span class="pill warn">+${fh(b.extra)}</span>` : "0"}</td><td class="n mono">${b.used ? fh(b.used) : ""}</td><td class="n mono">${b.left ? `<b>${fh(b.left)}</b>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<p class="empty">No hours yet.</p>';
+  const opts = B.filter((b) => b.left > 0).reverse();
+  if (opts.length) {
+    if (!opts.some((o) => o.wk === tf.wk)) tf.wk = opts[0].wk;
+    const cur = opts.find((o) => o.wk === tf.wk);
+    h += `<form id="tf" novalidate style="margin-top:18px"><h3>Ask for time off</h3>
+      <div class="row3"><label>Use extra hours from<select id="tf-wk">${opts.map((o) => `<option value="${esc(o.wk)}"${o.wk === tf.wk ? " selected" : ""}>Week of ${esc(shortDate(o.wk))} (${fh(o.left)} h left)</option>`).join("")}</select></label>
+      <label>Day off<input id="tf-date" type="date" min="${todayS}" value="${esc(tf.date)}"></label>
+      <label>Hours off<input id="tf-hours" type="number" min="0.25" max="${fh(cur.left)}" step="0.25" value="${esc(tf.hours)}"></label></div>
+      <label style="flex-direction:row;align-items:center;gap:8px"><input id="tf-disc" type="checkbox"${tf.discussed ? " checked" : ""}> I talked to my supervisor about this</label>
+      <div class="row2"><label>When or how did you talk? (optional)<input id="tf-dnote" maxlength="120" value="${esc(tf.dnote)}" placeholder="For example: in the lab on Tuesday"></label><label>Note (optional)<input id="tf-note" maxlength="200" value="${esc(tf.note)}"></label></div>
+      <div class="err" id="tf-err" role="alert"></div><div class="btnrow"><button class="btn primary" type="submit">Send for approval</button></div></form>`;
+  } else h += '<p class="muted" style="margin-top:14px">You have no extra hours left to use right now.</p>';
+  if (mine.length) h += `<h3 style="margin-top:18px">Your time-off requests</h3>` + mine.map((t) => `<div class="srow"><span><b>${esc(longDate(t.toDate))}</b> <span class="mono">${fh(t.hours)} h off</span> <span class="muted">from extra hours of the week of ${esc(shortDate(t.fromWeek))}</span><br><span class="pill ${t.status === "approved" ? "ok" : t.status === "declined" ? "bad" : "warn"}">${t.status === "approved" ? "Approved" : t.status === "declined" ? "Declined" : "Waiting for approval"}</span> ${t.discussed ? '<span class="pill soft">Discussed with supervisor</span>' : ""}${t.adminNote ? `<div class="muted" style="font-size:12.5px">Supervisor: ${esc(t.adminNote)}</div>` : ""}</span>${t.status === "pending" ? `<button class="btn sm danger" data-tcancel="${esc(t.id)}">Cancel request</button>` : ""}</div>`).join("");
+  box.innerHTML = h;
+  const readTf = () => { const g = (i) => $(i); if (g("tf-wk")) { tf.wk = g("tf-wk").value; tf.date = g("tf-date").value; tf.hours = g("tf-hours").value; tf.discussed = g("tf-disc").checked; tf.dnote = g("tf-dnote").value; tf.note = g("tf-note").value; } };
+  box.oninput = readTf; box.onchange = (ev) => { readTf(); if (ev.target.id === "tf-wk") renderBank(); };
+  box.onsubmit = async (ev) => {
+    ev.preventDefault(); if (busy) return; readTf(); refreshToday(); const err = $("tf-err"), w = weekBank(me.uid).find((b) => b.wk === tf.wk), hrs = Number(tf.hours);
+    err.textContent = !w || w.left <= 0 ? "That week has no extra hours left." : !ISO.test(tf.date) ? "Pick the day off." : tf.date < todayS ? "The day off can't be in the past." : !(hrs > 0) ? "Enter how many hours you want off." : hrs > 12 ? "One request can't be longer than 12 hours." : hrs > w.left + 0.0001 ? "Only " + fh(w.left) + " h of extra are left for that week." : "";
+    if (err.textContent) return;
+    busy = true;
+    try { await F.addDoc(F.collection(db, "timeoff"), { uid: me.uid, fromWeek: tf.wk, toDate: tf.date, hours: r2(hrs), discussed: tf.discussed, discussedNote: tf.dnote.trim().slice(0, 120), note: tf.note.trim().slice(0, 200), status: "pending", createdAt: F.serverTimestamp() }); toast("Sent to the supervisor for approval."); tf = { wk: tf.wk, date: "", hours: "", discussed: false, dnote: "", note: "" }; renderBank(); }
+    catch (e) { err.textContent = errMsg(e); }
+    busy = false;
+  };
+  box.onclick = async (ev) => { const b = ev.target.closest("[data-tcancel]"); if (!b) return; const id = b.dataset.tcancel;
+    if (armed !== "t" + id) { armed = "t" + id; clearTimeout(armTimer); armTimer = setTimeout(() => { armed = null; renderBank(); }, 4000); b.textContent = "Tap again to cancel"; return; }
+    armed = null; clearTimeout(armTimer); try { await F.deleteDoc(F.doc(db, "timeoff", id)); toast("Request cancelled"); } catch (e) { toast(errMsg(e)); } };
 }
 function mondayOf(s) { const d = parseD(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return fmtDate(d); }
 
@@ -459,6 +514,8 @@ function renderDash() {
    <label style="flex-direction:row;align-items:center;gap:6px">Student<select id="d-student"><option value="all">All students</option>${studs.map((u) => `<option value="${esc(u)}"${fStudent === u ? " selected" : ""}>${esc(nameOf(u))}</option>`).join("")}</select></label>
    <label style="flex-direction:row;align-items:center;gap:6px">Status<select id="d-status">${[["all", "All"], ["pending", "Waiting for approval"], ["returned", "Returned"], ["approved", "Approved"]].map(([k, l]) => `<option value="${k}"${fStatus === k ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>`;
   if (np) h += `<div class="strip attn"><b>${np} account${np > 1 ? "s" : ""} waiting for approval</b><button class="btn" data-go="acc">Open Accounts</button></div>`;
+  const tw = toffs().filter((t) => t.status === "pending" && users[t.uid] && users[t.uid].approved).length;
+  if (tw) h += `<div class="strip attn"><b>${tw} time-off request${tw > 1 ? "s" : ""} waiting for approval</b><span class="muted">Shown below</span></div>`;
   h += wait || ret ? `<div class="strip"><div><b>${wait} waiting for your approval</b>${ret ? ` <span class="muted">· ${ret} returned to students</span>` : ""}<div class="muted" style="font-size:12.5px">Across all months. Use the Status filter to see them.</div></div></div>` : '<div class="strip clear"><b>Nothing waiting. Every entry has been approved.</b></div>';
   /* every waiting entry, day by day, grouped by student (all months) */
   const wl = all.filter((r) => r.status === "pending" && users[r.uid] && users[r.uid].approved).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
@@ -468,10 +525,11 @@ function renderDash() {
       return `<div class="srow" style="margin-top:10px"><span><i class="dot" style="--c:${CV(u)}"></i> <b>${esc(nameOf(u))}</b> <span class="muted">${L.length} entr${L.length === 1 ? "y" : "ies"}, ${fh(tot)} h</span></span><button class="btn sm" data-act="approve-student" data-uid="${esc(u)}">Approve all waiting (${L.length} entries, ${fh(tot)} h)</button></div>
       <div class="scroll"><table><thead><tr><th>Day</th><th>Time</th><th class="n">Hours</th><th>Where</th><th>Work done</th><th></th></tr></thead><tbody>${L.map((r) => `<tr><td class="mono" style="white-space:nowrap">${esc(longDate(r.date))}</td><td class="mono" style="white-space:nowrap">${esc(fmtT(r.start))} to ${esc(fmtT(r.end))}</td><td class="n mono"><b>${fh(r.hours)}</b></td><td class="what">${esc(whereOf(r))}</td><td class="what">${esc(r.task)}${extraLine(r) ? `<div class="muted" style="font-size:12.5px">${extraLine(r)}</div>` : ""}</td><td><div class="ctrl"><button class="btn sm" data-act="approve" data-id="${esc(r.id)}">Approve</button><button class="btn sm" data-act="return" data-id="${esc(r.id)}">Return</button></div></td></tr>${returningId === r.id ? `<tr class="sub"><td colspan="6"><div class="retin"><input id="ret-note" maxlength="300" value="${esc(returnNote)}" placeholder="What should the student fix?"><button class="btn sm" data-act="return-send" data-id="${esc(r.id)}">Send back</button><button class="btn sm" data-act="return-cancel">Cancel</button></div></td></tr>` : ""}`).join("")}</tbody></table></div>`; }).join("") + `</div>`;
   }
+  h += toffCard();
   const pend = {}; all.forEach((r) => { if (r.status === "pending") { const o = pend[r.uid] || (pend[r.uid] = { n: 0, h: 0 }); o.n++; o.h += r.hours; } });
   let totA = 0, totP = 0; studs.forEach((u) => { totA += A[u].appr; totP += A[u].pend; });
   h += `<div class="tiles">${studs.map((u) => { const last = A[u].last || all.filter((r) => r.uid === u).map((r) => r.date).sort().pop() || ""; const ago = last ? dayDiff(todayS, last) : null;
-    return `<div class="tile" style="--c:${CV(u)}"><div class="who2"><i class="dot"></i>${esc(nameOf(u))}</div><div class="big">${fh(A[u].appr)}<small>h approved</small></div><div class="sub">${A[u].pend > 0 ? `<span class="pill warn">${fh(A[u].pend)} h waiting</span>` : "<span>Nothing waiting</span>"}<span>${A[u].n} entries</span>${capOf(u) ? `<span>Limit ${fh(capOf(u))} h/week</span>` : ""}</div><div class="sub">${last ? "Last log " + esc(shortDate(last)) + (ago === 0 ? " (today)" : " (" + ago + " d ago)") : "No entries yet"}${ago !== null && ago >= 3 ? ` <span class="pill warn">No log for ${ago} days</span>` : ""}</div></div>`; }).join("")}
+    return `<div class="tile" style="--c:${CV(u)}"><div class="who2"><i class="dot"></i>${esc(nameOf(u))}</div><div class="big">${fh(A[u].appr)}<small>h approved</small></div><div class="sub">${A[u].pend > 0 ? `<span class="pill warn">${fh(A[u].pend)} h waiting</span>` : "<span>Nothing waiting</span>"}<span>${A[u].n} entries</span>${capOf(u) ? `<span>Limit ${fh(capOf(u))} h/week</span>` : ""}${capOf(u) && bankLeft(u) > 0 ? `<span class="pill soft">${fh(bankLeft(u))} h extra banked</span>` : ""}</div><div class="sub">${last ? "Last log " + esc(shortDate(last)) + (ago === 0 ? " (today)" : " (" + ago + " d ago)") : "No entries yet"}${ago !== null && ago >= 3 ? ` <span class="pill warn">No log for ${ago} days</span>` : ""}</div></div>`; }).join("")}
    <div class="tile total"><div class="who2">All students</div><div class="big">${fh(totA)}<small>h approved</small></div><div class="sub"><span>${fh(totP)} h waiting</span></div></div></div>`;
   /* year table */
   const yr = month.slice(0, 4), curM = +month.slice(5) - 1, Y = {}; studs.forEach((u) => (Y[u] = Array(12).fill(0)));
@@ -498,7 +556,7 @@ function renderDash() {
   $("m-prev").onclick = () => { month = shiftMonth(month, -1); render(); }; $("m-next").onclick = () => { month = shiftMonth(month, 1); render(); };
   $("y-prev").onclick = () => { month = shiftMonth(month, -12); render(); }; $("y-next").onclick = () => { month = shiftMonth(month, 12); render(); };
   $("d-student").onchange = (e) => { fStudent = e.target.value; render(); }; $("d-status").onchange = (e) => { fStatus = e.target.value; render(); };
-  $("main").oninput = (e) => { const id = e.target.id; if (id === "ret-note") returnNote = e.target.value; const m = { "a-uid": "uid", "a-date": "date", "a-start": "start", "a-end": "end", "a-loc": "loc", "a-place": "place", "a-task": "task" }; if (id.startsWith("ax-")) addForm.extra[id.slice(3)] = e.target.value; else if (m[id]) addForm[m[id]] = e.target.value; else if (id === "a-approve") addForm.approve = e.target.checked; };
+  $("main").oninput = (e) => { const id = e.target.id; if (id === "ret-note") returnNote = e.target.value; if (id === "dec-note") declNote = e.target.value; const m = { "a-uid": "uid", "a-date": "date", "a-start": "start", "a-end": "end", "a-loc": "loc", "a-place": "place", "a-task": "task" }; if (id.startsWith("ax-")) addForm.extra[id.slice(3)] = e.target.value; else if (m[id]) addForm[m[id]] = e.target.value; else if (id === "a-approve") addForm.approve = e.target.checked; };
   $("main").onchange = (e) => { if (e.target.id === "a-approve") addForm.approve = e.target.checked; };
   $("main").onclick = (ev) => dashClick(ev, fr);
 }
@@ -514,11 +572,31 @@ function addPanel(studs) {
    <label style="flex-direction:row;align-items:center;gap:8px"><input id="a-approve" type="checkbox"${f.approve ? " checked" : ""}> Approve it now</label>
    <div class="err" role="alert">${esc(addErr)}</div><div class="btnrow"><button class="btn primary" type="button" data-act="add-save">Save entry</button></div></form>`;
 }
+function toffCard() {
+  const all = toffs().filter((t) => users[t.uid] && users[t.uid].approved);
+  const pend = all.filter((t) => t.status === "pending").sort((a, b) => a.toDate.localeCompare(b.toDate));
+  const up = all.filter((t) => t.status === "approved" && t.toDate >= todayS).sort((a, b) => a.toDate.localeCompare(b.toDate)).slice(0, 20);
+  if (!pend.length && !up.length) return "";
+  const src = (t) => { const b = weekBank(t.uid).find((x) => x.wk === t.fromWeek); return `Week of ${esc(shortDate(t.fromWeek))}` + (b ? `<div class="muted" style="font-size:12.5px">worked ${fh(b.worked)} h, limit ${fh(capOf(t.uid))} h, extra ${fh(b.extra)} h</div>` : ""); };
+  let h = `<div class="card"><h3>Time off from extra hours</h3>`;
+  if (pend.length) h += `<p class="muted" style="margin:4px 0 8px">Extra hours the student worked, and the day they want off in return. They are paid for the extra hours.</p><div class="scroll"><table><thead><tr><th>Student</th><th>Extra hours worked in</th><th>Day off</th><th class="n">Hours</th><th>Talked to you?</th><th>Note</th><th></th></tr></thead><tbody>${pend.map((t) => `<tr><td style="white-space:nowrap"><i class="dot" style="--c:${CV(t.uid)}"></i> ${esc(nameOf(t.uid))}</td><td>${src(t)}</td><td class="mono" style="white-space:nowrap">${esc(longDate(t.toDate))}</td><td class="n mono"><b>${fh(t.hours)}</b></td><td>${t.discussed ? '<span class="pill ok">Yes</span>' : '<span class="pill warn">Not discussed</span>'}${t.dnote ? `<div class="muted" style="font-size:12.5px">${esc(t.dnote)}</div>` : ""}</td><td class="what">${esc(t.note)}</td><td><div class="ctrl"><button class="btn sm" data-act="to-approve" data-id="${esc(t.id)}">Approve</button><button class="btn sm" data-act="to-decline" data-id="${esc(t.id)}">Decline</button></div></td></tr>${declId === t.id ? `<tr class="sub"><td colspan="7"><div class="retin"><input id="dec-note" maxlength="300" value="${esc(declNote)}" placeholder="Reason (optional)"><button class="btn sm" data-act="to-decline-send" data-id="${esc(t.id)}">Decline</button><button class="btn sm" data-act="to-decline-cancel">Cancel</button></div></td></tr>` : ""}`).join("")}</tbody></table></div>`;
+  if (up.length) h += `<h4 style="margin:16px 0 6px">Approved, coming up</h4><div class="scroll"><table><thead><tr><th>Student</th><th>Day off</th><th class="n">Hours</th><th>Extra hours worked in</th><th></th></tr></thead><tbody>${up.map((t) => `<tr><td style="white-space:nowrap"><i class="dot" style="--c:${CV(t.uid)}"></i> ${esc(nameOf(t.uid))}</td><td class="mono" style="white-space:nowrap">${esc(longDate(t.toDate))}</td><td class="n mono">${fh(t.hours)}</td><td>${src(t)}</td><td><button class="btn sm" data-act="to-undo" data-id="${esc(t.id)}">Undo</button></td></tr>`).join("")}</tbody></table></div>`;
+  return h + "</div>";
+}
 async function dashClick(ev, fr) {
   const g = ev.target.closest("[data-go]"); if (g) { go(g.dataset.go); return; }
   const b = ev.target.closest("[data-act]"); if (!b) return; const act = b.dataset.act, id = b.dataset.id;
   const rs = rows(), find = () => rs.find((x) => x.id === id);
   try {
+    if (act.startsWith("to-")) {
+      const T = F.doc(db, "timeoff", id);
+      if (act === "to-approve") { b.disabled = true; await F.updateDoc(T, { status: "approved", adminNote: "", decidedAt: F.serverTimestamp() }); toast("Time off approved"); }
+      else if (act === "to-decline") { declId = id; declNote = ""; render(); const i = $("dec-note"); if (i) i.focus(); }
+      else if (act === "to-decline-cancel") { declId = null; declNote = ""; if (document.activeElement) document.activeElement.blur(); render(); }
+      else if (act === "to-decline-send") { b.disabled = true; await F.updateDoc(T, { status: "declined", adminNote: declNote.trim().slice(0, 300), decidedAt: F.serverTimestamp() }); declId = null; declNote = ""; if (document.activeElement) document.activeElement.blur(); toast("Request declined"); render(); }
+      else if (act === "to-undo") { b.disabled = true; await F.updateDoc(T, { status: "pending", adminNote: "", decidedAt: F.serverTimestamp() }); toast("Moved back to waiting"); }
+      return;
+    }
     if (act === "csv") { downloadCsv("lab-hours-" + month + ".csv", buildCsv(fr, "Approved hours in " + month, aggregate(rs.filter((r) => r.date.slice(0, 7) === month)), approvedStudents())); return; }
     if (act === "add-open") { addOpen = !addOpen; addErr = ""; if (document.activeElement) document.activeElement.blur(); render(); return; }
     if (act === "add-save") { await saveAdded(b); return; }

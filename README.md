@@ -69,3 +69,9 @@ Notes: GitHub pauses scheduled workflows after 60 days with no repo activity, so
 
 ## A student never gets the verification email
 Some school mail systems block or quarantine the sign-in system's email. Fix: GitHub repo > **Actions > Verify a student's email > Run workflow**, type the student's email, run. The student then clicks **I verified my email** on the page. Only do this when you know the address belongs to that student.
+
+## Extra hours and time off
+- A student's weekly limit is set under Accounts > Edit profile. Hours above it in a Monday to Sunday week are "extra hours". The student has to tick a box to log them.
+- On "My hours" the student sees each week (worked, limit, extra, used, left) and can ask for time off: which week's extra hours, which day, how many hours, and whether they talked to the supervisor.
+- The supervisor sees these on the Dashboard ("Time off from extra hours") and approves or declines them. The hours the student logged never change, so they still match payroll.
+- Needs the `timeoff` rules in `firestore.rules` published in Firebase.

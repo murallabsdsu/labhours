@@ -71,6 +71,23 @@ service cloud.firestore {
         && resource.data.status in ['pending', 'returned']);
     }
 
+    match /timeoff/{id} {
+      allow read: if signedIn() && (isAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isAdmin() || (approvedUser()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['uid','fromWeek','toDate','hours','discussed','discussedNote','note','status','createdAt'])
+        && request.resource.data.fromWeek is string && request.resource.data.fromWeek.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.toDate is string && request.resource.data.toDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.hours is number && request.resource.data.hours > 0 && request.resource.data.hours <= 12
+        && request.resource.data.discussed is bool
+        && request.resource.data.discussedNote is string && request.resource.data.discussedNote.size() <= 200
+        && request.resource.data.note is string && request.resource.data.note.size() <= 300);
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid && resource.data.status == 'pending');
+    }
+
     match /adminNotes/{id} {
       allow read, write: if isAdmin();
     }

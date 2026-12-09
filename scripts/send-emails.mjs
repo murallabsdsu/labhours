@@ -25,7 +25,8 @@ if (mode === "admin") {
   entries.forEach((e) => { if (e.status !== "pending" || !users[e.uid]) return; const h = hoursOf(e); if (!h) return; const o = byUid[e.uid] || (byUid[e.uid] = { name: users[e.uid].name, n: 0, hours: 0, items: [] }); o.n++; o.hours += h; o.items.push({ date: e.date, start: e.start, end: e.end, hours: h, where: [e.loc, e.place].filter(Boolean).join(": "), task: e.task || "" }); });
   Object.values(byUid).forEach((o) => o.items.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)));
   const rows = Object.values(byUid).sort((a, b) => a.name.localeCompare(b.name)).map((r) => ({ ...r, hours: r2(r.hours) }));
-  const m = adminEmail(rows, cyc, SITE);
+  const toff = (await db.collection("timeoff").where("status", "==", "pending").get()).docs.map((d) => d.data()).filter((t) => users[t.uid]).map((t) => ({ name: users[t.uid].name, hours: Number(t.hours) || 0, toDate: String(t.toDate || ""), fromWeek: String(t.fromWeek || ""), discussed: t.discussed === true })).filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t.toDate) && /^\d{4}-\d{2}-\d{2}$/.test(t.fromWeek)).sort((a, b) => a.toDate.localeCompare(b.toDate));
+  const m = adminEmail(rows, cyc, SITE, toff);
   const admins = await db.collection("admins").get();
   for (const a of admins.docs) { try { const u = await admin.auth().getUser(a.id); if (u.email) await send(u.email, m); } catch (e) { console.error("admin", a.id, e.message); } }
 } else {
