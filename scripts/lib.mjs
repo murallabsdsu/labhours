@@ -33,3 +33,15 @@ export function studentEmail(name, stat, cyc, site) {
   return { subject: `Mural Lab | Please update your lab hours by ${cyc.endLabel}`,
     html: wrap(`Hi ${name}, time to update your lab hours`, `<p>The hours cycle ends on <b>${esc(cyc.endLabel)}</b>. So far this cycle you have logged <b>${r2(stat.hours)} h</b> in ${stat.n} entr${stat.n === 1 ? "y" : "ies"}.</p>${ret}<p>Please add any missing days before then so your hours can be approved.</p>`, site, "Open the log") };
 }
+
+/** Users waiting for approval that the supervisor has not been emailed about yet. docs: [{id, data}] */
+export function newRequests(docs) {
+  return docs.filter((d) => d.data && d.data.approved !== true && d.data.denied !== true && !d.data.notifiedAt && !d.data.name && d.data.email)
+    .map((d) => ({ id: d.id, name: String(d.data.requestedName || "").slice(0, 40) || "(no name)", email: String(d.data.email).slice(0, 120) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+export function requestEmail(list, site) {
+  const rows = list.map((r) => `<tr><td style="padding:6px 16px 6px 0"><b>${esc(r.name)}</b></td><td style="padding:6px 0">${esc(r.email)}</td></tr>`).join("");
+  return { subject: list.length === 1 ? `Mural Lab | Account request waiting: ${list[0].name}` : `Mural Lab | ${list.length} account requests waiting`,
+    html: wrap(list.length === 1 ? "Someone asked for an account" : `${list.length} people asked for an account`, `<p>Open the <b>Accounts</b> tab, check that the email address is theirs, type the name to use, and click <b>Approve</b>.</p><table style="border-collapse:collapse">${rows}</table>`, site, "Open the log") };
+}

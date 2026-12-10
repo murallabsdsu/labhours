@@ -4,12 +4,13 @@ on:
     - cron: "0 15 16 * *"   # 16th: first reminder to students (15:00 UTC = 9 AM CST)
     - cron: "0 15 19 * *"   # 19th: second reminder to students AND first summary to the supervisor
     - cron: "0 15 22 * *"   # 22nd: final approval email to the supervisor
+    - cron: "*/10 * * * *"  # every ~10 minutes: email the supervisor about new account requests
   workflow_dispatch:
     inputs:
       mode:
         description: "Which email to send"
         type: choice
-        options: [students, admin]
+        options: [students, admin, requests]
         default: admin
       dry_run:
         description: "Dry run (print, do not send)"
@@ -35,6 +36,14 @@ jobs:
       - name: Supervisor summary (19th, 22nd, or manual)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'admin' || github.event.schedule == '0 15 19 * *' || github.event.schedule == '0 15 22 * *' }}
         run: node scripts/send-emails.mjs admin
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          MAIL_WEBHOOK_URL: ${{ secrets.MAIL_WEBHOOK_URL }}
+          MAIL_WEBHOOK_SECRET: ${{ secrets.MAIL_WEBHOOK_SECRET }}
+      - name: New account requests (every ~10 minutes, or manual)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'requests' || github.event.schedule == '*/10 * * * *' }}
+        run: node scripts/send-emails.mjs requests
         env:
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '0' }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

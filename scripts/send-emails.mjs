@@ -1,9 +1,9 @@
-// Usage: node scripts/send-emails.mjs students|admin   (set DRY_RUN=1 to print instead of sending)
+// Usage: node scripts/send-emails.mjs students|admin|requests   (set DRY_RUN=1 to print instead of sending)
 import admin from "firebase-admin";
-import { cycleRange, hoursOf, adminEmail, studentEmail, r2 } from "./lib.mjs";
+import { cycleRange, hoursOf, adminEmail, studentEmail, newRequests, requestEmail, r2 } from "./lib.mjs";
 
 const mode = process.argv[2];
-if (!["students", "admin"].includes(mode)) { console.error("Mode must be students or admin"); process.exit(1); }
+if (!["students", "admin", "requests"].includes(mode)) { console.error("Mode must be students, admin or requests"); process.exit(1); }
 const SITE = process.env.SITE_URL || "https://murallabsdsu.github.io/labhours/";
 const DRY = process.env.DRY_RUN === "1";
 admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
@@ -18,6 +18,17 @@ const send = async (to, m) => {
 const cyc = cycleRange(new Date());
 const usersSnap = await db.collection("users").get();
 const users = {}; usersSnap.forEach((d) => { const x = d.data(); if (x.approved === true && x.name) users[d.id] = { name: x.name, email: x.email }; });
+if (mode === "requests") {
+  // Email the supervisor once for each new account request, then mark it so it is never emailed twice.
+  const fresh = newRequests(usersSnap.docs.map((d) => ({ id: d.id, data: d.data() })));
+  if (!fresh.length) { console.log("no new account requests"); process.exit(0); }
+  const m = requestEmail(fresh, SITE);
+  let sent = 0;
+  for (const a of (await db.collection("admins").get()).docs) { try { const u = await admin.auth().getUser(a.id); if (u.email) { await send(u.email, m); sent++; } } catch (e) { console.error("admin", a.id, e.message); } }
+  if (sent && !DRY) for (const r of fresh) await db.collection("users").doc(r.id).update({ notifiedAt: admin.firestore.FieldValue.serverTimestamp() });
+  console.log(DRY ? "dry run: would mark " + fresh.length + " request(s) as emailed" : "marked " + fresh.length + " request(s) as emailed");
+  process.exit(sent ? 0 : 1);
+}
 const entries = (await db.collection("entries").get()).docs.map((d) => d.data());
 
 if (mode === "admin") {

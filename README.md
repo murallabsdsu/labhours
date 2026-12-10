@@ -75,3 +75,7 @@ Some school mail systems block or quarantine the sign-in system's email. Fix: Gi
 - On "My hours" the student sees each week (worked, limit, extra, used, left) and can ask for time off: which week's extra hours, which day, how many hours, and whether they talked to the supervisor.
 - The supervisor sees these on the Dashboard ("Time off from extra hours") and approves or declines them. The hours the student logged never change, so they still match payroll.
 - Needs the `timeoff` rules in `firestore.rules` published in Firebase.
+
+## Email when someone asks for an account
+- Every ~10 minutes a scheduled run checks for new account requests (people who verified their email and are waiting for approval). If there is one, each supervisor gets one email with the name and address, and the request is marked so it is never emailed twice.
+- GitHub can delay scheduled runs, so allow up to about 30 minutes. To check right now: Actions > Monthly emails > Run workflow > mode `requests` (untick dry run to send).
