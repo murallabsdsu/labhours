@@ -97,3 +97,16 @@ tr.sub td{background:var(--accent-soft)}
 .wfoot{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:12px;padding-top:10px;border-top:2px solid var(--line-2);color:var(--muted)}.wfoot b{color:var(--ink)}
 @media (max-width:760px){.wgrid{overflow-x:visible}.wrow{grid-template-columns:1fr 1fr;min-width:0;gap:8px 10px;padding:12px 4px}.wrow.whead{display:none}.wrow .wd{grid-column:1/-1;padding-top:0}.wrow [data-l]::before{content:attr(data-l);display:block;font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);margin-bottom:3px}.wrow .wh{text-align:left;padding-top:0}.wrow .wl,.wrow .ws{grid-column:1/-1}.wnote{grid-column:1/-1}.wrow.add{grid-template-columns:auto}.wrow.add .wd{display:none}}
 @media (max-width:760px){.wrow.off [data-l]::before{display:none}.wrow.off{padding-block:6px}}
+.vsw{display:inline-flex;gap:2px;padding:3px;border-radius:12px;background:var(--bg,#eceaf8);box-shadow:inset 2px 2px 5px rgba(120,110,170,.18),inset -2px -2px 5px rgba(255,255,255,.8)}
+.vsw button{border:0;background:transparent;padding:6px 12px;border-radius:9px;font:inherit;font-size:13px;color:inherit;cursor:pointer}
+.vsw button.on{background:var(--card,#fff);font-weight:700;box-shadow:2px 2px 6px rgba(120,110,170,.25)}
+.mcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.mdow{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;text-align:center;opacity:.65;padding:2px 0}
+.mday{min-height:64px;border:0;border-radius:12px;background:var(--card,#fff);box-shadow:2px 2px 6px rgba(120,110,170,.2);font:inherit;color:inherit;text-align:left;padding:6px;display:flex;flex-direction:column;gap:2px;cursor:pointer;border-left:4px solid transparent}
+.mday.blank{background:transparent;box-shadow:none;cursor:default}
+.mday .mn{font-size:12px;opacity:.7}.mday b{font-size:15px}.mday .mv{font-size:10px;opacity:.8;line-height:1.1}
+.mday.ok{border-left-color:#3a9d6b}.mday.warn{border-left-color:#d9a21b}.mday.bad{border-left-color:#c0453a}
+.mday.today{outline:2px solid #7c6ad6}.mday:disabled{opacity:.4;cursor:default}
+.mleg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin:10px 0}.mleg .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+.dot.ok{background:#3a9d6b}.dot.warn{background:#d9a21b}.dot.bad{background:#c0453a}
+@media (max-width:760px){.mcal{gap:4px}.mday{min-height:54px;padding:4px}.mday b{font-size:13px}.mday .mv{display:none}.vsw{order:2}}

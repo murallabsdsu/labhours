@@ -1,4 +1,4 @@
-import * as F from "./fb.js?v=24";
+import * as F from "./fb.js?v=25";
 const { auth, db } = F;
 
 const DEF_LOCS = ["Lab", "Greenhouse", "Field", "Computer or office", "Other"];
@@ -349,7 +349,10 @@ function renderMineOnly() {
   };
 }
 /* ---------- week grid: type times straight into a day's row, like the old sheet ---------- */
-let gridWeek = mondayOf(todayS), xRows = {};
+let gridWeek = mondayOf(todayS), xRows = {}, gridDay = todayS, gridMonth = todayS.slice(0, 7);
+let gridView = (() => { try { const v = localStorage.getItem("lh-view"); if (v === "day" || v === "week" || v === "month") return v; } catch (e) {} return window.innerWidth < 760 ? "day" : "week"; })();
+const viewSw = () => `<div class="vsw" role="group" aria-label="View">${["day", "week", "month"].map((v) => `<button type="button" class="${gridView === v ? "on" : ""}" data-wview="${v}" aria-pressed="${gridView === v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div>`;
+const dowOf = (d) => (parseD(d).getDay() + 6) % 7;
 const addDays = (s0, n) => { const d = parseD(s0); d.setDate(d.getDate() + n); return fmtDate(d); };
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const gridUsable = () => !fields.some((f) => f.required);
@@ -357,19 +360,23 @@ function renderWeek() {
   const box = $("wk"); if (!box) return;
   if (!gridUsable()) { box.hidden = true; return; }
   box.hidden = false;
-  const cur0 = mondayOf(todayS); if (gridWeek > cur0) gridWeek = cur0;
-  const days = Array.from({ length: 7 }, (_, i) => addDays(gridWeek, i)), cap = capOf(me.uid);
-  const wkRows = rows().filter((r) => r.uid === me.uid && days.includes(r.date)), mv = toffs().filter((t) => t.uid === me.uid && t.status !== "declined");
+  const cur0 = mondayOf(todayS); if (gridWeek > cur0) gridWeek = cur0; if (gridDay > todayS) gridDay = todayS;
+  if (gridView === "month") { renderMonth(box); wireWeek(box); return; }
+  if (gridView === "day") gridWeek = mondayOf(gridDay);
+  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(gridWeek, i)), days = gridView === "day" ? [gridDay] : weekDays, cap = capOf(me.uid);
+  const wkRows = rows().filter((r) => r.uid === me.uid && weekDays.includes(r.date)), mv = toffs().filter((t) => t.uid === me.uid && t.status !== "declined");
   const worked = r2(wkRows.filter((r) => r.status !== "returned").reduce((a, r) => a + r.hours, 0));
   const B = weekBank(me.uid).find((b) => b.wk === gridWeek) || { out: 0, inn: 0, paid: worked, extra: 0 };
   const cols = "92px 116px 116px 62px" + (core.loc.on ? " 130px" : "") + (core.place.on ? " minmax(120px,1fr)" : "") + (core.task.on ? " minmax(170px,2fr)" : "") + " minmax(150px,auto)";
   const lab = (t) => ` data-l="${t}"`;
   const inp = (f, v, dis) => f === "loc" ? `<select data-f="loc"${dis ? " disabled" : ""} aria-label="${esc(core.loc.label)}"><option value=""></option>${locations.map((l) => `<option${l === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : `<input data-f="${f}" ${f === "start" || f === "end" ? 'type="time"' : `maxlength="${f === "place" ? 80 : 600}" autocomplete="off"`} value="${esc(v || "")}"${dis ? " disabled" : ""} aria-label="${f}">`;
   const dayCell = (d, i, first) => `<div class="wd">${first ? `<b>${DOW[i]}</b> <span class="muted">${esc(shortDate(d))}</span>` : ""}</div>`;
-  let h = `<div class="mhead"><h2>Log your hours</h2><div class="ctrl"><button class="btn sm" type="button" data-wnav="-1" aria-label="Previous week">‹</button><span class="mlabel">${esc(shortDate(gridWeek))} to ${esc(shortDate(days[6]))}</span><button class="btn sm" type="button" data-wnav="1" aria-label="Next week"${gridWeek >= cur0 ? " disabled" : ""}>›</button>${gridWeek !== cur0 ? '<button class="btn sm" type="button" data-wnav="0">This week</button>' : ""}</div></div>
+  const isDay = gridView === "day", nowBtn = isDay ? gridDay !== todayS : gridWeek !== cur0, atEnd = isDay ? gridDay >= todayS : gridWeek >= cur0;
+  let h = `<div class="mhead"><h2>Log your hours</h2>${viewSw()}<div class="ctrl"><button class="btn sm" type="button" data-wnav="-1" aria-label="Previous ${isDay ? "day" : "week"}">‹</button><span class="mlabel">${isDay ? esc(longDate(gridDay)) : esc(shortDate(gridWeek)) + " to " + esc(shortDate(weekDays[6]))}</span><button class="btn sm" type="button" data-wnav="1" aria-label="Next ${isDay ? "day" : "week"}"${atEnd ? " disabled" : ""}>›</button>${nowBtn ? `<button class="btn sm" type="button" data-wnav="0">${isDay ? "Today" : "This week"}</button>` : ""}</div></div>
     <p class="muted" style="margin:4px 0 10px">Type the time you started and finished in the day's row. It saves by itself and goes to the supervisor for approval. Hours are worked out for you.</p>
     <div class="wgrid" style="--cols:${cols}"><div class="wrow whead"><div>Day</div><div>Start</div><div>End</div><div>Hours</div>${core.loc.on ? `<div>${esc(core.loc.label)}</div>` : ""}${core.place.on ? `<div>${esc(core.place.label)}</div>` : ""}${core.task.on ? `<div>${esc(core.task.label)}</div>` : ""}<div></div></div>`;
-  days.forEach((d, i) => {
+  days.forEach((d) => {
+    const i = dowOf(d);
     const ents = wkRows.filter((r) => r.date === d).sort((a, b) => a.start.localeCompare(b.start)), future = d > todayS, old = !future && dayDiff(todayS, d) > 31;
     const nBlank = future || old ? (ents.length ? 0 : 1) : (xRows[d] || 0) + (ents.length ? 0 : 1);
     let first = true;
@@ -386,10 +393,35 @@ function renderWeek() {
     mv.filter((t) => t.fromDate === d).forEach((t) => { h += `<div class="wrow note"><div class="wd"></div><div class="wnote"><b>-${fh(t.hours)} h</b> moved to ${esc(shortDate(t.toDate))} <span class="pill ${t.status === "approved" ? "ok" : "warn"}">${t.status === "approved" ? "Approved" : "Waiting for approval"}</span></div></div>`; });
     if (!future && !old) h += `<div class="wrow add"><div class="wd"></div><div><button class="btn sm" type="button" data-waddrow="${d}">+ Another time on ${DOW[i]}</button></div></div>`;
   });
-  h += `</div><div class="wfoot"><span>Worked <b class="mono">${fh(worked)} h</b></span>${cap ? `<span>Weekly limit <b class="mono">${fh(cap)} h</b></span>` : ""}${cap && worked > cap ? `<span class="pill warn">${fh(worked - cap)} h extra</span>` : ""}${B.out || B.inn ? `<span>Moved out <b class="mono">${fh(B.out)} h</b></span><span>Moved in <b class="mono">${fh(B.inn)} h</b></span>` : ""}<span>Paid this week <b class="mono">${fh(B.paid)} h</b></span></div>`;
+  h += `</div><div class="wfoot">${gridView === "day" ? `<span>This day <b class="mono">${fh(r2(wkRows.filter((r) => r.date === gridDay && r.status !== "returned").reduce((a, r) => a + r.hours, 0)))} h</b></span>` : ""}<span>${gridView === "day" ? "This week" : "Worked"} <b class="mono">${fh(worked)} h</b></span>${cap ? `<span>Weekly limit <b class="mono">${fh(cap)} h</b></span>` : ""}${cap && worked > cap ? `<span class="pill warn">${fh(worked - cap)} h extra</span>` : ""}${B.out || B.inn ? `<span>Moved out <b class="mono">${fh(B.out)} h</b></span><span>Moved in <b class="mono">${fh(B.inn)} h</b></span>` : ""}<span>Paid this week <b class="mono">${fh(B.paid)} h</b></span></div>`;
   box.innerHTML = h;
+  wireWeek(box);
+}
+function renderMonth(box) {
+  const [Y, M] = gridMonth.split("-").map(Number), first = gridMonth + "-01", lead = dowOf(first), dim = new Date(Y, M, 0).getDate(), curM = todayS.slice(0, 7);
+  const rs = rows().filter((r) => r.uid === me.uid && r.date.startsWith(gridMonth)), mv = toffs().filter((t) => t.uid === me.uid && t.status !== "declined");
+  const sum = (a) => r2(a.reduce((x, r) => x + r.hours, 0)), okH = sum(rs.filter((r) => r.status === "approved")), wtH = sum(rs.filter((r) => r.status === "pending")), rtH = sum(rs.filter((r) => r.status === "returned"));
+  const mIn = r2(mv.filter((t) => t.status === "approved" && t.toDate.startsWith(gridMonth)).reduce((a, t) => a + t.hours, 0)), mOut = r2(mv.filter((t) => t.status === "approved" && t.fromDate.startsWith(gridMonth)).reduce((a, t) => a + t.hours, 0));
+  let h = `<div class="mhead"><h2>Log your hours</h2>${viewSw()}<div class="ctrl"><button class="btn sm" type="button" data-wnav="-1" aria-label="Previous month">‹</button><span class="mlabel">${esc(parseD(first).toLocaleDateString("en-US", { month: "long", year: "numeric" }))}</span><button class="btn sm" type="button" data-wnav="1" aria-label="Next month"${gridMonth >= curM ? " disabled" : ""}>›</button>${gridMonth !== curM ? '<button class="btn sm" type="button" data-wnav="0">This month</button>' : ""}</div></div><p class="muted" style="margin:4px 0 10px">Tap a day to open it and add or change times.</p><div class="mcal">${DOW.map((x) => `<div class="mdow">${x}</div>`).join("")}`;
+  for (let k = 0; k < lead; k++) h += '<div class="mday blank"></div>';
+  for (let n = 1; n <= dim; n++) {
+    const d = gridMonth + "-" + String(n).padStart(2, "0"), ds = rs.filter((r) => r.date === d), fut = d > todayS, tot = sum(ds.filter((r) => r.status !== "returned"));
+    const st = ds.some((r) => r.status === "returned") ? "bad" : ds.some((r) => r.status === "pending") ? "warn" : ds.length ? "ok" : "";
+    const pin = mv.filter((t) => t.toDate === d).reduce((a, t) => a + t.hours, 0), pout = mv.filter((t) => t.fromDate === d).reduce((a, t) => a + t.hours, 0);
+    h += `<button type="button" class="mday ${st}${d === todayS ? " today" : ""}" data-wgo="${d}"${fut ? " disabled" : ""} aria-label="${esc(longDate(d))}${tot ? ", " + fh(tot) + " hours" : ""}"><span class="mn">${n}</span>${tot ? `<b class="mono">${fh(tot)}</b>` : ""}${pin ? `<small class="mv">+${fh(pin)} paid</small>` : ""}${pout ? `<small class="mv">-${fh(pout)} moved</small>` : ""}</button>`;
+  }
+  h += `</div><div class="mleg"><span><i class="dot ok"></i>Approved</span><span><i class="dot warn"></i>Waiting</span><span><i class="dot bad"></i>Returned</span></div><div class="wfoot"><span>Approved <b class="mono">${fh(okH)} h</b></span><span>Waiting <b class="mono">${fh(wtH)} h</b></span>${rtH ? `<span>Returned <b class="mono">${fh(rtH)} h</b></span>` : ""}${mIn || mOut ? `<span>Moved in <b class="mono">${fh(mIn)} h</b></span><span>Moved out <b class="mono">${fh(mOut)} h</b></span>` : ""}</div>`;
+  box.innerHTML = h;
+}
+function wireWeek(box) {
   box.onclick = async (ev) => {
-    const nv = ev.target.closest("[data-wnav]"); if (nv) { const n = Number(nv.dataset.wnav); gridWeek = n === 0 ? mondayOf(todayS) : addDays(gridWeek, 7 * n); renderWeek(); return; }
+    const vw = ev.target.closest("[data-wview]"); if (vw) { gridView = vw.dataset.wview; try { localStorage.setItem("lh-view", gridView); } catch (e) {} if (gridView === "month") gridMonth = gridDay.slice(0, 7); else if (gridView === "week") gridWeek = mondayOf(gridDay); renderWeek(); return; }
+    const go = ev.target.closest("[data-wgo]"); if (go) { gridDay = go.dataset.wgo; gridWeek = mondayOf(gridDay); gridView = window.innerWidth < 760 ? "day" : "week"; renderWeek(); return; }
+    const nv = ev.target.closest("[data-wnav]"); if (nv) { const n = Number(nv.dataset.wnav);
+      if (gridView === "month") { const [y, m] = gridMonth.split("-").map(Number); gridMonth = n === 0 ? todayS.slice(0, 7) : fmtDate(new Date(y, m - 1 + n, 1)).slice(0, 7); gridDay = gridMonth === todayS.slice(0, 7) ? todayS : gridMonth + "-01"; }
+      else if (gridView === "day") { gridDay = n === 0 ? todayS : addDays(gridDay, n); gridWeek = mondayOf(gridDay); }
+      else { gridWeek = n === 0 ? mondayOf(todayS) : addDays(gridWeek, 7 * n); gridDay = gridWeek > mondayOf(todayS) ? todayS : (gridWeek === mondayOf(todayS) ? todayS : gridWeek); }
+      renderWeek(); return; }
     const ar = ev.target.closest("[data-waddrow]"); if (ar) { xRows[ar.dataset.waddrow] = (xRows[ar.dataset.waddrow] || 0) + 1; renderWeek(); return; }
     const ex = ev.target.closest("[data-wextra]"); if (ex) { const row = ex.closest("[data-row]"); if (row) gridSave(row, true); return; }
     const dl = ev.target.closest("[data-wdel]"); if (!dl) return; const id = dl.dataset.wdel;
