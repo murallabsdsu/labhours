@@ -1,4 +1,4 @@
-import * as F from "./fb.js?v=23";
+import * as F from "./fb.js?v=24";
 const { auth, db } = F;
 
 const DEF_LOCS = ["Lab", "Greenhouse", "Field", "Computer or office", "Other"];
@@ -245,7 +245,8 @@ function render() {
     if (!profile.approved) { $("main").innerHTML = `<div class="card narrow"><h2>Waiting for the supervisor</h2><p class="muted">Your account (${esc(me.email)}) was created. When the lab supervisor approves it, this page will show your log form. You can close this page and come back later.</p></div>`; return; }
     drawTabs([["dash", "My hours"], ["prof", "Profile"]]);
     if (view === "prof") { const ae2 = document.activeElement; if (!(ae2 && ae2.closest && ae2.closest("#main") && /INPUT/.test(ae2.tagName))) renderProfile(); return; }
-    const ae = document.activeElement; if (ae && ae.closest && ae.closest("#log-wrap, #bank") && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { renderMineOnly(); return; }
+    const ae = document.activeElement; if (ae && ae.closest && ae.closest("#wk") && /INPUT|TEXTAREA|SELECT|BUTTON/.test(ae.tagName)) return;
+    if (ae && ae.closest && ae.closest("#log-wrap, #bank") && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { renderMineOnly(); renderWeek(); return; }
     renderStudent();
   }
 }
@@ -257,7 +258,7 @@ function renderMissing() {
 
 /* ---------- student view ---------- */
 function renderStudent() {
-  $("main").innerHTML = `<div class="log-grid" id="log-wrap"><form id="f" class="card" novalidate>
+  $("main").innerHTML = `<div class="card" id="wk" hidden></div><details class="more" id="more"${editingId || !gridUsable() ? " open" : ""}><summary>Add an entry with a form instead</summary><div class="log-grid" id="log-wrap"><form id="f" class="card" novalidate>
     <h2 id="f-title">${editingId ? "Edit entry" : "Add your work"}</h2>
     <div class="row2"><label>Your name<input value="${esc(profile.name)}" disabled></label><label>${esc(core.date.label)}<input id="f-date" type="date" max="${todayS}" value="${todayS}"></label></div>
     <div class="row3"><label>${esc(core.start.label)}<input id="f-start" type="time"></label><label>${esc(core.end.label)}<input id="f-end" type="time"></label><div class="lab"><small>Hours</small><div class="hours-out" id="f-hours">0 h</div></div></div>
@@ -268,8 +269,8 @@ function renderStudent() {
     ${core.task.on ? `<label>${esc(core.task.label)}${core.task.hint ? `<small>${esc(core.task.hint)}</small>` : ""}<textarea id="f-task" maxlength="600"></textarea></label>` : ""}
     <div class="err" id="f-err" role="alert"></div>
     <div class="btnrow"><button class="btn primary" id="f-submit" type="submit">${editingId ? "Save changes" : "Save entry"}</button><button class="btn" id="f-cancel" type="button" ${editingId ? "" : "hidden"}>Cancel</button></div></form>
-    <div class="card" id="mine"></div></div><div class="card" id="bank"></div>`;
-  fillLocs(); renderMineOnly(); renderBank();
+    <div class="card" id="mine"></div></div></details><div class="card" id="bank"></div>`;
+  fillLocs(); renderWeek(); renderMineOnly(); renderBank();
   const calc = () => { const s = $("f-start").value, e = $("f-end").value; const m = s && e ? toMin(e) - toMin(s) : 0; $("f-hours").textContent = m > 0 ? fh(m / 60) + " h" : "0 h";
     const d = $("f-date").value, cap = capOf(me.uid), have = ISO.test(d) ? weekHours(me.uid, d, editingId) : 0, over = cap && m > 0 && ISO.test(d) && have + m / 60 > cap + 0.0001;
     $("f-extra-wrap").hidden = !over; if (over) $("f-extra-txt").textContent = "This puts you " + fh(have + m / 60 - cap) + " h over your " + fh(cap) + " h weekly limit for the week of " + shortDate(mondayOf(d)) + ". Tick this box if you really worked these extra hours. You can later ask to take that time off."; else $("f-extra").checked = false; };
@@ -346,6 +347,82 @@ function renderMineOnly() {
     armed = null; clearTimeout(armTimer);
     try { await F.deleteDoc(F.doc(db, "entries", id)); if (editingId === id) editingId = null; toast("Entry deleted"); } catch (er) { toast(errMsg(er)); }
   };
+}
+/* ---------- week grid: type times straight into a day's row, like the old sheet ---------- */
+let gridWeek = mondayOf(todayS), xRows = {};
+const addDays = (s0, n) => { const d = parseD(s0); d.setDate(d.getDate() + n); return fmtDate(d); };
+const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const gridUsable = () => !fields.some((f) => f.required);
+function renderWeek() {
+  const box = $("wk"); if (!box) return;
+  if (!gridUsable()) { box.hidden = true; return; }
+  box.hidden = false;
+  const cur0 = mondayOf(todayS); if (gridWeek > cur0) gridWeek = cur0;
+  const days = Array.from({ length: 7 }, (_, i) => addDays(gridWeek, i)), cap = capOf(me.uid);
+  const wkRows = rows().filter((r) => r.uid === me.uid && days.includes(r.date)), mv = toffs().filter((t) => t.uid === me.uid && t.status !== "declined");
+  const worked = r2(wkRows.filter((r) => r.status !== "returned").reduce((a, r) => a + r.hours, 0));
+  const B = weekBank(me.uid).find((b) => b.wk === gridWeek) || { out: 0, inn: 0, paid: worked, extra: 0 };
+  const cols = "92px 116px 116px 62px" + (core.loc.on ? " 130px" : "") + (core.place.on ? " minmax(120px,1fr)" : "") + (core.task.on ? " minmax(170px,2fr)" : "") + " minmax(150px,auto)";
+  const lab = (t) => ` data-l="${t}"`;
+  const inp = (f, v, dis) => f === "loc" ? `<select data-f="loc"${dis ? " disabled" : ""} aria-label="${esc(core.loc.label)}"><option value=""></option>${locations.map((l) => `<option${l === v ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>` : `<input data-f="${f}" ${f === "start" || f === "end" ? 'type="time"' : `maxlength="${f === "place" ? 80 : 600}" autocomplete="off"`} value="${esc(v || "")}"${dis ? " disabled" : ""} aria-label="${f}">`;
+  const dayCell = (d, i, first) => `<div class="wd">${first ? `<b>${DOW[i]}</b> <span class="muted">${esc(shortDate(d))}</span>` : ""}</div>`;
+  let h = `<div class="mhead"><h2>Log your hours</h2><div class="ctrl"><button class="btn sm" type="button" data-wnav="-1" aria-label="Previous week">‹</button><span class="mlabel">${esc(shortDate(gridWeek))} to ${esc(shortDate(days[6]))}</span><button class="btn sm" type="button" data-wnav="1" aria-label="Next week"${gridWeek >= cur0 ? " disabled" : ""}>›</button>${gridWeek !== cur0 ? '<button class="btn sm" type="button" data-wnav="0">This week</button>' : ""}</div></div>
+    <p class="muted" style="margin:4px 0 10px">Type the time you started and finished in the day's row. It saves by itself and goes to the supervisor for approval. Hours are worked out for you.</p>
+    <div class="wgrid" style="--cols:${cols}"><div class="wrow whead"><div>Day</div><div>Start</div><div>End</div><div>Hours</div>${core.loc.on ? `<div>${esc(core.loc.label)}</div>` : ""}${core.place.on ? `<div>${esc(core.place.label)}</div>` : ""}${core.task.on ? `<div>${esc(core.task.label)}</div>` : ""}<div></div></div>`;
+  days.forEach((d, i) => {
+    const ents = wkRows.filter((r) => r.date === d).sort((a, b) => a.start.localeCompare(b.start)), future = d > todayS, old = !future && dayDiff(todayS, d) > 31;
+    const nBlank = future || old ? (ents.length ? 0 : 1) : (xRows[d] || 0) + (ents.length ? 0 : 1);
+    let first = true;
+    ents.forEach((r) => {
+      if (r.status === "approved") h += `<div class="wrow lock" data-date="${d}">${dayCell(d, i, first)}<div${lab("Start")}>${esc(fmtT(r.start))}</div><div${lab("End")}>${esc(fmtT(r.end))}</div><div class="wh mono"${lab("Hours")}><b>${fh(r.hours)}</b></div>${core.loc.on ? `<div${lab(core.loc.label)}>${esc(r.loc)}</div>` : ""}${core.place.on ? `<div class="wl"${lab(core.place.label)}>${esc(r.place)}</div>` : ""}${core.task.on ? `<div class="wl"${lab(core.task.label)}>${esc(r.task)}</div>` : ""}<div class="ws">${pill(r)}${byPill(r)}</div></div>`;
+      else h += `<div class="wrow" data-row data-date="${d}" data-id="${esc(r.id)}">${dayCell(d, i, first)}<div${lab("Start")}>${inp("start", r.start)}</div><div${lab("End")}>${inp("end", r.end)}</div><div class="wh mono"${lab("Hours")}><b>${fh(r.hours)}</b></div>${core.loc.on ? `<div${lab(core.loc.label)}>${inp("loc", r.loc)}</div>` : ""}${core.place.on ? `<div class="wl"${lab(core.place.label)}>${inp("place", r.place)}</div>` : ""}${core.task.on ? `<div class="wl"${lab(core.task.label)}>${inp("task", r.task)}</div>` : ""}<div class="ws">${pill(r)} <button class="btn sm danger" type="button" data-wdel="${esc(r.id)}" aria-label="Delete this entry">Delete</button><div class="wm">${r.note && r.status === "returned" ? "Returned: " + esc(r.note) : ""}</div></div></div>`;
+      first = false;
+    });
+    for (let k = 0; k < nBlank; k++) {
+      h += `<div class="wrow${future || old ? " off" : ""}" ${future || old ? "" : "data-row"} data-date="${d}" data-id="">${dayCell(d, i, first)}<div${lab("Start")}>${future || old ? "" : inp("start", "")}</div><div${lab("End")}>${future || old ? "" : inp("end", "")}</div><div class="wh mono"${lab("Hours")}>${future || old ? "" : "0"}</div>${core.loc.on ? `<div${lab(core.loc.label)}>${future || old ? "" : inp("loc", "")}</div>` : ""}${core.place.on ? `<div class="wl"${lab(core.place.label)}>${future || old ? "" : inp("place", "")}</div>` : ""}${core.task.on ? `<div class="wl"${lab(core.task.label)}>${future || old ? "" : inp("task", "")}</div>` : ""}<div class="ws"><div class="wm muted">${old ? "Too old to add. Ask the supervisor." : ""}</div></div></div>`;
+      first = false;
+    }
+    mv.filter((t) => t.toDate === d).forEach((t) => { h += `<div class="wrow note"><div class="wd"></div><div class="wnote">Paid day off: <b>+${fh(t.hours)} h</b> moved from ${esc(shortDate(t.fromDate))} <span class="pill ${t.status === "approved" ? "ok" : "warn"}">${t.status === "approved" ? "Approved" : "Waiting for approval"}</span></div></div>`; });
+    mv.filter((t) => t.fromDate === d).forEach((t) => { h += `<div class="wrow note"><div class="wd"></div><div class="wnote"><b>-${fh(t.hours)} h</b> moved to ${esc(shortDate(t.toDate))} <span class="pill ${t.status === "approved" ? "ok" : "warn"}">${t.status === "approved" ? "Approved" : "Waiting for approval"}</span></div></div>`; });
+    if (!future && !old) h += `<div class="wrow add"><div class="wd"></div><div><button class="btn sm" type="button" data-waddrow="${d}">+ Another time on ${DOW[i]}</button></div></div>`;
+  });
+  h += `</div><div class="wfoot"><span>Worked <b class="mono">${fh(worked)} h</b></span>${cap ? `<span>Weekly limit <b class="mono">${fh(cap)} h</b></span>` : ""}${cap && worked > cap ? `<span class="pill warn">${fh(worked - cap)} h extra</span>` : ""}${B.out || B.inn ? `<span>Moved out <b class="mono">${fh(B.out)} h</b></span><span>Moved in <b class="mono">${fh(B.inn)} h</b></span>` : ""}<span>Paid this week <b class="mono">${fh(B.paid)} h</b></span></div>`;
+  box.innerHTML = h;
+  box.onclick = async (ev) => {
+    const nv = ev.target.closest("[data-wnav]"); if (nv) { const n = Number(nv.dataset.wnav); gridWeek = n === 0 ? mondayOf(todayS) : addDays(gridWeek, 7 * n); renderWeek(); return; }
+    const ar = ev.target.closest("[data-waddrow]"); if (ar) { xRows[ar.dataset.waddrow] = (xRows[ar.dataset.waddrow] || 0) + 1; renderWeek(); return; }
+    const ex = ev.target.closest("[data-wextra]"); if (ex) { const row = ex.closest("[data-row]"); if (row) gridSave(row, true); return; }
+    const dl = ev.target.closest("[data-wdel]"); if (!dl) return; const id = dl.dataset.wdel;
+    if (armed !== id) { armed = id; clearTimeout(armTimer); armTimer = setTimeout(() => { armed = null; dl.textContent = "Delete"; }, 4000); dl.textContent = "Tap again to delete"; return; }
+    armed = null; clearTimeout(armTimer);
+    try { await F.deleteDoc(F.doc(db, "entries", id)); toast("Entry deleted"); renderWeek(); } catch (e) { toast(errMsg(e)); }
+  };
+  box.onchange = (ev) => { const row = ev.target.closest("[data-row]"); if (row && ev.target.dataset.f) gridSave(row, false); };
+  box.oninput = (ev) => { const row = ev.target.closest("[data-row]"); if (!row || !/^(start|end)$/.test(ev.target.dataset.f || "")) return; const a = row.querySelector('[data-f="start"]').value, b = row.querySelector('[data-f="end"]').value, m = a && b ? toMin(b) - toMin(a) : 0; row.querySelector(".wh").textContent = m > 0 ? fh(m / 60) : "0"; };
+  box.onfocusout = () => setTimeout(() => { if ($("wk") === box && !box.contains(document.activeElement)) render(); }, 200);
+}
+async function gridSave(row, extraOk) {
+  if (row.dataset.busy) return;
+  const q = (f) => row.querySelector(`[data-f="${f}"]`), val = (f) => (q(f) ? q(f).value.trim() : "");
+  const d = row.dataset.date, id = row.dataset.id || "", cur = id ? rows().find((x) => x.id === id) : null, msg = row.querySelector(".wm");
+  const say = (t, bad, btn) => { msg.className = "wm " + (bad ? "bad" : "okmsg"); msg.innerHTML = esc(t) + (btn ? ' <button type="button" class="btn sm" data-wextra>Save as extra hours</button>' : ""); };
+  const start = val("start"), end = val("end");
+  if (!start || !end) { if (start || end) say("Add both the start and the end time.", false); return; }
+  if (cur && cur.status === "approved") return;
+  refreshToday();
+  const m = toMin(end) - toMin(start);
+  const loc = core.loc.on ? val("loc") : (cur ? cur.loc : ""), place = core.place.on ? val("place") : (cur ? cur.place : ""), task = core.task.on ? val("task") : (cur ? cur.task : "");
+  const err = d > todayS ? "The date can't be in the future." : dayDiff(todayS, d) > 31 ? "Entries older than 31 days can't be added. Ask the lab supervisor." : m <= 0 ? "The end time must be after the start time." : m > 720 ? "One entry can't be longer than 12 hours. Split it into two." : needsLoc() && !loc ? "Choose where you worked." : needsPlace() && place.length < 2 ? "Fill in \"" + core.place.label + "\"." : needsTask() && task.length < 2 ? "Fill in \"" + core.task.label + "\"." : overlapMsg(me.uid, d, start, end, id || null);
+  if (err) { say(err, true); return; }
+  const cm = capMsg(me.uid, d, m / 60, id || null); if (cm && !extraOk) { say(cm, true, true); return; }
+  row.dataset.busy = "1";
+  const body = { uid: me.uid, date: d, start, end, hours: r2(m / 60), loc, place, task, extra: cur ? (cur.extra || {}) : {}, status: "pending" };
+  try {
+    if (id) { body.updatedAt = F.serverTimestamp(); await F.updateDoc(F.doc(db, "entries", id), body); }
+    else { body.createdAt = F.serverTimestamp(); const ref = await F.addDoc(F.collection(db, "entries"), body); row.dataset.id = ref.id; }
+    row.querySelector(".wh").textContent = fh(m / 60); say("Saved. It counts once it is approved.", false);
+  } catch (e) { say(errMsg(e), true); }
+  delete row.dataset.busy;
 }
 function renderBank() {
   const box = $("bank"); if (!box) return;

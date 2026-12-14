@@ -80,3 +80,7 @@ Some school mail systems block or quarantine the sign-in system's email. Fix: Gi
 ## Email when someone asks for an account
 - Every ~10 minutes a scheduled run checks for new account requests (people who verified their email and are waiting for approval). If there is one, each supervisor gets one email with the name and address, and the request is marked so it is never emailed twice.
 - GitHub can delay scheduled runs, so allow up to about 30 minutes. To check right now: Actions > Monthly emails > Run workflow > mode `requests` (untick dry run to send).
+
+## Week grid (like the old Excel sheet)
+
+Students see one week at a time with a row per day. They type start and end in the row; hours are worked out, and it saves by itself and goes to the supervisor as "Waiting for approval". Approved rows are read-only. "+ Another time on <day>" adds a second shift. Days that are in the future or older than 31 days are greyed out. Paid days off (moved hours) show as note rows, and the footer shows Worked, Weekly limit, extra hours and "Paid this week". Going over the weekly limit asks for "Save as extra hours". The older form is still available under "Add an entry with a form instead", and it is used automatically if the supervisor made any extra field required.

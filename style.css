@@ -83,3 +83,17 @@ tr.sub td{background:var(--accent-soft)}
 .srow input{width:190px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;background:var(--bg);color:var(--ink);padding:12px 20px;border-radius:20px;font-weight:600;max-width:90vw;z-index:20;box-shadow:var(--raise)}
 @media (max-width:640px){.top{position:static;padding:12px 14px;border-radius:0 0 22px 22px}.tabs{width:100%;gap:8px}.tabs button{flex:1;padding:8px 6px}.brand p{display:none}main{padding:18px 14px 0;gap:18px}.banner{margin:14px 14px 0}.card{padding:18px}.tiles{gap:16px}}
+
+/* week grid */
+.more{margin:0}.more>summary{cursor:pointer;color:var(--muted);padding:10px 4px;font-weight:600}.more[open]>summary{margin-bottom:12px}
+.wgrid{display:flex;flex-direction:column;gap:2px;overflow-x:auto}
+.wrow{display:grid;grid-template-columns:var(--cols);gap:8px;align-items:start;padding:6px 4px;border-bottom:1px solid var(--line-2);min-width:640px}
+.wrow.whead{font-size:12px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);border-bottom:2px solid var(--line-2)}
+.wrow input,.wrow select{width:100%;padding:7px 9px;font-size:14px;min-width:0}
+.wrow .wh{padding-top:8px;text-align:right}.wrow .wd{padding-top:8px}
+.wrow.lock{color:var(--ink)}.wrow.lock>div{padding-top:8px}.wrow.off{opacity:.45}
+.wrow.note,.wrow.add{border-bottom:0;padding-top:0;padding-bottom:2px}.wnote{grid-column:2/-1;font-size:13px;color:var(--muted)}.wrow.add{grid-template-columns:92px auto}
+.wm{font-size:12.5px;margin-top:4px;overflow-wrap:anywhere}.wm.bad{color:var(--bad)}.wm.okmsg{color:var(--ok)}
+.wfoot{display:flex;flex-wrap:wrap;gap:6px 22px;margin-top:12px;padding-top:10px;border-top:2px solid var(--line-2);color:var(--muted)}.wfoot b{color:var(--ink)}
+@media (max-width:760px){.wgrid{overflow-x:visible}.wrow{grid-template-columns:1fr 1fr;min-width:0;gap:8px 10px;padding:12px 4px}.wrow.whead{display:none}.wrow .wd{grid-column:1/-1;padding-top:0}.wrow [data-l]::before{content:attr(data-l);display:block;font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);margin-bottom:3px}.wrow .wh{text-align:left;padding-top:0}.wrow .wl,.wrow .ws{grid-column:1/-1}.wnote{grid-column:1/-1}.wrow.add{grid-template-columns:auto}.wrow.add .wd{display:none}}
+@media (max-width:760px){.wrow.off [data-l]::before{display:none}.wrow.off{padding-block:6px}}
