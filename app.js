@@ -1,4 +1,4 @@
-import * as F from "./fb.js?v=25";
+import * as F from "./fb.js?v=26";
 const { auth, db } = F;
 
 const DEF_LOCS = ["Lab", "Greenhouse", "Field", "Computer or office", "Other"];
@@ -649,6 +649,7 @@ function renderDash() {
       <div class="scroll"><table><thead><tr><th>Day</th><th>Time</th><th class="n">Hours</th><th>Where</th><th>Work done</th><th></th></tr></thead><tbody>${L.map((r) => `<tr><td class="mono" style="white-space:nowrap">${esc(longDate(r.date))}</td><td class="mono" style="white-space:nowrap">${esc(fmtT(r.start))} to ${esc(fmtT(r.end))}</td><td class="n mono"><b>${fh(r.hours)}</b></td><td class="what">${esc(whereOf(r))}</td><td class="what">${esc(r.task)}${extraLine(r) ? `<div class="muted" style="font-size:12.5px">${extraLine(r)}</div>` : ""}</td><td><div class="ctrl"><button class="btn sm" data-act="approve" data-id="${esc(r.id)}">Approve</button><button class="btn sm" data-act="return" data-id="${esc(r.id)}">Return</button></div></td></tr>${returningId === r.id ? `<tr class="sub"><td colspan="6"><div class="retin"><input id="ret-note" maxlength="300" value="${esc(returnNote)}" placeholder="What should the student fix?"><button class="btn sm" data-act="return-send" data-id="${esc(r.id)}">Send back</button><button class="btn sm" data-act="return-cancel">Cancel</button></div></td></tr>` : ""}`).join("")}</tbody></table></div>`; }).join("") + `</div>`;
   }
   h += toffCard();
+  h += adminCal(all, studs);
   const pend = {}; all.forEach((r) => { if (r.status === "pending") { const o = pend[r.uid] || (pend[r.uid] = { n: 0, h: 0 }); o.n++; o.h += r.hours; } });
   let totA = 0, totP = 0; studs.forEach((u) => { totA += A[u].appr; totP += A[u].pend; });
   h += `<div class="tiles">${studs.map((u) => { const last = A[u].last || all.filter((r) => r.uid === u).map((r) => r.date).sort().pop() || ""; const ago = last ? dayDiff(todayS, last) : null;
@@ -696,6 +697,39 @@ function addPanel(studs) {
    <label style="flex-direction:row;align-items:center;gap:8px"><input id="a-approve" type="checkbox"${f.approve ? " checked" : ""}> Approve it now</label>
    <div class="err" role="alert">${esc(addErr)}</div><div class="btnrow"><button class="btn primary" type="button" data-act="add-save">Save entry</button></div></form>`;
 }
+let aView = (() => { try { const v = localStorage.getItem("lh-aview"); if (v === "day" || v === "week" || v === "month") return v; } catch (e) {} return "month"; })(), aDay = todayS;
+function adminCal(all, studs) {
+  const list = fStudent !== "all" && studs.includes(fStudent) ? [fStudent] : studs, rs = all.filter((r) => list.includes(r.uid));
+  const mv = toffs().filter((t) => list.includes(t.uid) && t.status !== "declined");
+  const sw = `<div class="vsw" role="group" aria-label="Calendar view">${["day", "week", "month"].map((v) => `<button type="button" class="${aView === v ? "on" : ""}" data-cv="${v}" aria-pressed="${aView === v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div>`;
+  const label = aView === "month" ? parseD(aDay).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : aView === "week" ? shortDate(mondayOf(aDay)) + " to " + shortDate(addDays(mondayOf(aDay), 6)) : longDate(aDay);
+  const unit = aView === "month" ? "month" : aView === "week" ? "week" : "day";
+  const st = (a) => (a.some((r) => r.status === "returned") ? "bad" : a.some((r) => r.status === "pending") ? "warn" : a.length ? "ok" : "");
+  const sum = (a) => r2(a.filter((r) => r.status !== "returned").reduce((x, r) => x + r.hours, 0));
+  let h = `<div class="card"><div class="mhead"><h3 style="margin:0">Calendar${list.length === 1 ? " · " + esc(nameOf(list[0])) : ""}</h3>${sw}<div class="ctrl"><button class="btn sm" type="button" data-cnav="-1" aria-label="Previous ${unit}">‹</button><span class="mlabel">${esc(label)}</span><button class="btn sm" type="button" data-cnav="1" aria-label="Next ${unit}">›</button><button class="btn sm" type="button" data-cnav="0">Today</button></div></div>`;
+  if (!list.length) return h + '<p class="empty">No approved student yet.</p></div>';
+  const legend = `<div class="mleg">${list.map((u) => `<span><i class="dot" style="--c:${CV(u)};background:var(--c)"></i>${esc(nameOf(u))}</span>`).join("")}<span class="muted">Dashed = waiting for approval, red = returned</span></div>`;
+  if (aView === "month") {
+    const first = aDay.slice(0, 7) + "-01", lead = dowOf(first), dim = new Date(+aDay.slice(0, 4), +aDay.slice(5, 7), 0).getDate();
+    h += `<div class="mcal">${DOW.map((x) => `<div class="mdow">${x}</div>`).join("")}`;
+    for (let k = 0; k < lead; k++) h += '<div class="mday blank"></div>';
+    for (let n = 1; n <= dim; n++) {
+      const d = aDay.slice(0, 7) + "-" + String(n).padStart(2, "0"), ds = rs.filter((r) => r.date === d);
+      const chips = list.map((u) => { const a = ds.filter((r) => r.uid === u); if (!a.length) return ""; const c = st(a); return `<span class="chip ${c}" style="--c:${CV(u)}" title="${esc(nameOf(u))}">${fh(sum(a))}</span>`; }).join("");
+      h += `<button type="button" class="mday${d === todayS ? " today" : ""}" data-cgo="${d}" aria-label="${esc(longDate(d))}"><span class="mn">${n}</span><span class="chips">${chips}</span></button>`;
+    }
+    h += `</div>${legend}<div class="wfoot"><span>Month total (not returned) <b class="mono">${fh(sum(rs.filter((r) => r.date.startsWith(aDay.slice(0, 7)))))} h</b></span></div>`;
+  } else if (aView === "week") {
+    const wk = mondayOf(aDay), days = Array.from({ length: 7 }, (_, i) => addDays(wk, i));
+    h += `<div class="scroll"><table class="wkt"><thead><tr><th>Student</th>${days.map((d, i) => `<th class="n"><button type="button" class="linkb" data-cgo="${d}">${DOW[i]} ${esc(shortDate(d))}</button></th>`).join("")}<th class="n">Week</th></tr></thead><tbody>${list.map((u) => `<tr><td style="white-space:nowrap"><i class="dot" style="--c:${CV(u)};background:var(--c)"></i> ${esc(nameOf(u))}</td>${days.map((d) => { const a = rs.filter((r) => r.uid === u && r.date === d); return `<td class="n mono wc ${st(a)}">${a.length ? fh(sum(a)) : ""}</td>`; }).join("")}<td class="n mono"><b>${fh(sum(rs.filter((r) => r.uid === u && days.includes(r.date))))}</b>${capOf(u) ? ` <span class="muted">/ ${fh(capOf(u))}</span>` : ""}</td></tr>`).join("")}</tbody></table></div>${legend}`;
+  } else {
+    const ds = rs.filter((r) => r.date === aDay).sort((a, b) => nameOf(a.uid).localeCompare(nameOf(b.uid)) || a.start.localeCompare(b.start)), mvd = mv.filter((t) => t.toDate === aDay || t.fromDate === aDay);
+    h += ds.length ? `<div class="scroll"><table><thead><tr><th>Student</th><th>Time</th><th class="n">Hours</th><th>Where</th><th>Work done</th><th>Status</th><th></th></tr></thead><tbody>${ds.map((r) => `<tr><td style="white-space:nowrap"><i class="dot" style="--c:${CV(r.uid)};background:var(--c)"></i> ${esc(nameOf(r.uid))}</td><td class="mono" style="white-space:nowrap">${esc(fmtT(r.start))} – ${esc(fmtT(r.end))}</td><td class="n mono">${fh(r.hours)}</td><td>${esc([r.loc, r.place].filter(Boolean).join(", "))}</td><td>${esc(r.task || "")}</td><td><span class="pill ${r.status === "approved" ? "ok" : r.status === "returned" ? "bad" : "warn"}">${r.status === "approved" ? "Approved" : r.status === "returned" ? "Returned" : "Waiting"}</span></td><td>${r.status === "pending" ? `<button class="btn sm" data-act="approve" data-id="${esc(r.id)}">Approve</button>` : ""}</td></tr>`).join("")}</tbody></table></div>` : '<p class="empty">Nobody logged hours on this day.</p>';
+    if (mvd.length) h += `<div style="margin-top:10px">${mvd.map((t) => `<div class="muted"><i class="dot" style="--c:${CV(t.uid)};background:var(--c)"></i> ${esc(nameOf(t.uid))}: ${t.toDate === aDay ? `paid day off, +${fh(t.hours)} h moved from ${esc(shortDate(t.fromDate))}` : `${fh(t.hours)} h moved to ${esc(shortDate(t.toDate))}`} (${t.status === "approved" ? "approved" : "waiting"})</div>`).join("")}</div>`;
+    h += `<div class="wfoot"><span>Day total (not returned) <b class="mono">${fh(sum(ds))} h</b></span></div>`;
+  }
+  return h + "</div>";
+}
 function toffCard() {
   const all = toffs().filter((t) => users[t.uid] && users[t.uid].approved);
   const pend = all.filter((t) => t.status === "pending").sort((a, b) => a.toDate.localeCompare(b.toDate));
@@ -709,6 +743,9 @@ function toffCard() {
 }
 async function dashClick(ev, fr) {
   const g = ev.target.closest("[data-go]"); if (g) { go(g.dataset.go); return; }
+  const cv = ev.target.closest("[data-cv]"); if (cv) { aView = cv.dataset.cv; try { localStorage.setItem("lh-aview", aView); } catch (e) {} render(); return; }
+  const cg = ev.target.closest("[data-cgo]"); if (cg) { aDay = cg.dataset.cgo; aView = "day"; render(); return; }
+  const cn = ev.target.closest("[data-cnav]"); if (cn) { const n = Number(cn.dataset.cnav); if (n === 0) aDay = todayS; else if (aView === "month") { const [y, m] = aDay.split("-").map(Number); aDay = fmtDate(new Date(y, m - 1 + n, 1)); } else aDay = addDays(aDay, (aView === "week" ? 7 : 1) * n); render(); return; }
   const b = ev.target.closest("[data-act]"); if (!b) return; const act = b.dataset.act, id = b.dataset.id;
   const rs = rows(), find = () => rs.find((x) => x.id === id);
   try {

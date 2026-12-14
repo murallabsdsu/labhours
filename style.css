@@ -110,3 +110,10 @@ tr.sub td{background:var(--accent-soft)}
 .mleg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin:10px 0}.mleg .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
 .dot.ok{background:#3a9d6b}.dot.warn{background:#d9a21b}.dot.bad{background:#c0453a}
 @media (max-width:760px){.mcal{gap:4px}.mday{min-height:54px;padding:4px}.mday b{font-size:13px}.mday .mv{display:none}.vsw{order:2}}
+.chips{display:flex;flex-wrap:wrap;gap:2px}
+.chip{font:600 11px/1 var(--mono,monospace);padding:3px 4px;border-radius:6px;background:var(--c);color:#fff;border:1.5px solid var(--c)}
+.chip.warn{background:transparent;color:inherit;border-style:dashed}.chip.bad{background:#c0453a;border-color:#c0453a}
+.wkt td.wc.ok{background:rgba(58,157,107,.15)}.wkt td.wc.warn{background:rgba(217,162,27,.2)}.wkt td.wc.bad{background:rgba(192,69,58,.18)}
+.linkb{border:0;background:none;font:inherit;color:inherit;cursor:pointer;text-decoration:underline dotted;padding:0}
+.mday.blank{pointer-events:none}
+@media (max-width:760px){.mday .chip{font-size:10px;padding:2px 3px}}
