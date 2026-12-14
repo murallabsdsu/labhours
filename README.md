@@ -70,10 +70,11 @@ Notes: GitHub pauses scheduled workflows after 60 days with no repo activity, so
 ## A student never gets the verification email
 Some school mail systems block or quarantine the sign-in system's email. Fix: GitHub repo > **Actions > Verify a student's email > Run workflow**, type the student's email, run. The student then clicks **I verified my email** on the page. Only do this when you know the address belongs to that student.
 
-## Extra hours and time off
-- A student's weekly limit is set under Accounts > Edit profile. Hours above it in a Monday to Sunday week are "extra hours". The student has to tick a box to log them.
-- On "My hours" the student sees each week (worked, limit, extra, used, left) and can ask for time off: which week's extra hours, which day, how many hours, and whether they talked to the supervisor.
-- The supervisor sees these on the Dashboard ("Time off from extra hours") and approves or declines them. The hours the student logged never change, so they still match payroll.
+## Extra hours and paid days off
+- A student's weekly limit is set under Accounts > Edit profile. Hours above it in a Monday to Sunday week are "extra hours". The student ticks a box to log them.
+- Like the old Excel sheet, the student moves extra hours from a day they worked to a later paid day off (for example "7 h from Fri Jul 24 to Thu Aug 20"). They also say whether they talked to the supervisor.
+- The week table on "My hours" shows worked, extra, moved out, moved in and **Paid** (worked, minus moved out, plus moved in), which is what payroll sees.
+- The supervisor approves or declines each move on the Dashboard. Once approved, the moved hours count in the month of the paid day and are taken off the month of the day worked: this shows in the tiles, the yearly table and the CSV (which also lists every move).
 - Needs the `timeoff` rules in `firestore.rules` published in Firebase.
 
 ## Email when someone asks for an account
