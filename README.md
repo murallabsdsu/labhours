@@ -92,3 +92,7 @@ The admin Dashboard has a Calendar card with the same Day / Week / Month switch 
 ## Erasing an account and signing up again
 
 Erase on the Accounts tab removes the profile and leaves a note in the `deletions` collection. The "requests" job (every ~10 minutes, or run it from the Actions tab) deletes that person's Firebase login too, so the same email can sign up fresh. If someone tries to sign up before that has run, or after a login was left behind, the sign-up form signs them in with the password they typed and they just send the request again. With a different password it sends them to Sign in and Forgot password. Re-paste `firestore.rules` after this change (a new `deletions` block).
+
+## Saving entries
+
+Nothing is saved until the student presses Save in the row. A saved entry shows as "Waiting for approval" and is read-only, with Edit and Delete buttons. Edit opens the row with Save and Cancel; saving sends it back to "Waiting for approval". Once the supervisor approves, the row is locked: no Edit and no Delete (the Firestore rules enforce this too). Unsaved typing is kept if the page refreshes in the background.
