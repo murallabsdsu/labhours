@@ -1,4 +1,4 @@
-import * as F from "./fb.js?v=26";
+import * as F from "./fb.js?v=27";
 const { auth, db } = F;
 
 const DEF_LOCS = ["Lab", "Greenhouse", "Field", "Computer or office", "Other"];
@@ -136,7 +136,14 @@ function renderAuth() {
         try { await F.updateProfile(cred.user, { displayName: nm }); } catch (e2) {}
         try { await F.sendEmailVerification(cred.user); } catch (e2) {}
       } else await F.signInWithEmailAndPassword(auth, em, pw);
-    } catch (e) { err.textContent = errMsg(e); }
+    } catch (e) {
+      if (up && String(e && e.code).includes("email-already-in-use")) {
+        /* A login from an earlier sign-up is still there (for example the account was erased). Try the password they just typed. */
+        try { await F.signInWithEmailAndPassword(auth, em, pw); busy = false; return; }
+        catch (e3) { authMode = "in"; renderAuth(); $("au-email").value = em; $("au-err").textContent = "This email was used before. Enter your old password, or tap Forgot password to set a new one. Then you can send your request again."; busy = false; return; }
+      }
+      err.textContent = errMsg(e);
+    }
     busy = false;
   };
 }
@@ -529,7 +536,7 @@ function renderAccounts() {
         await F.setDoc(F.doc(db, "adminNotes", u), { text: noteText }); await F.updateDoc(F.doc(db, "users", u), { name: nm, info, weeklyCap: cap }); toast("Profile saved"); render(); return; }
       if (dc) { await F.updateDoc(F.doc(db, "users", dc.dataset.decline), { approved: false, denied: true }); toast("Request declined"); return; }
       if (er) { const u = er.dataset.erase; if (armed !== "eu" + u) { armed = "eu" + u; clearTimeout(armTimer); armTimer = setTimeout(() => { armed = null; renderAccounts(); }, 4000); er.textContent = "Tap again to erase"; return; }
-        armed = null; await F.deleteDoc(F.doc(db, "users", u)); try { await F.deleteDoc(F.doc(db, "adminNotes", u)); } catch (e) {} toast("Request erased"); return; }
+        armed = null; const em0 = (users[u] && users[u].email) || ""; try { await F.setDoc(F.doc(db, "deletions", u), { email: em0, createdAt: F.serverTimestamp() }); } catch (e) {} await F.deleteDoc(F.doc(db, "users", u)); try { await F.deleteDoc(F.doc(db, "adminNotes", u)); } catch (e) {} toast("Erased. The login is removed within about 10 minutes."); return; }
       if (a) { const u = a.dataset.approveUser, inp = $("main").querySelector(`[data-nm="${u}"]`), nm = inp.value.trim().replace(/\s+/g, " ");
         if (!NAME_RE.test(nm)) { toast("Use letters only for the name."); return; }
         if (approvedStudents().some((x) => nameOf(x).toLowerCase() === nm.toLowerCase())) { toast("That name is already used. Add a last initial."); return; }
@@ -715,8 +722,8 @@ function adminCal(all, studs) {
     for (let k = 0; k < lead; k++) h += '<div class="mday blank"></div>';
     for (let n = 1; n <= dim; n++) {
       const d = aDay.slice(0, 7) + "-" + String(n).padStart(2, "0"), ds = rs.filter((r) => r.date === d);
-      const chips = list.map((u) => { const a = ds.filter((r) => r.uid === u); if (!a.length) return ""; const c = st(a); return `<span class="chip ${c}" style="--c:${CV(u)}" title="${esc(nameOf(u))}">${fh(sum(a))}</span>`; }).join("");
-      h += `<button type="button" class="mday${d === todayS ? " today" : ""}" data-cgo="${d}" aria-label="${esc(longDate(d))}"><span class="mn">${n}</span><span class="chips">${chips}</span></button>`;
+      const chips = list.map((u) => { const a = ds.filter((r) => r.uid === u); if (!a.length) return ""; const c = st(a); return `<span class="cc ${c}" style="--c:${CV(u)}" title="${esc(nameOf(u))}">${fh(sum(a))}</span>`; }).join("");
+      h += `<button type="button" class="mday${d === todayS ? " today" : ""}" data-cgo="${d}" aria-label="${esc(longDate(d))}"><span class="mn">${n}</span><span class="ccs">${chips}</span></button>`;
     }
     h += `</div>${legend}<div class="wfoot"><span>Month total (not returned) <b class="mono">${fh(sum(rs.filter((r) => r.date.startsWith(aDay.slice(0, 7)))))} h</b></span></div>`;
   } else if (aView === "week") {

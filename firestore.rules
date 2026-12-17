@@ -88,6 +88,11 @@ service cloud.firestore {
       allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid && resource.data.status == 'pending');
     }
 
+    match /deletions/{id} {
+      allow create, update: if isAdmin();
+      allow read, delete: if false;
+    }
+
     match /adminNotes/{id} {
       allow read, write: if isAdmin();
     }

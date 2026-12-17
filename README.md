@@ -88,3 +88,7 @@ Students see one week at a time with a row per day. They type start and end in t
 The week grid has a Day / Week / Month switch. Day shows one day (the default on phones), Week is the full grid (the default on laptops), and Month is a calendar with hours per day coloured by status (approved, waiting, returned) plus paid days off. Tapping a day in Month opens it for editing. The choice is remembered on that device.
 
 The admin Dashboard has a Calendar card with the same Day / Week / Month switch for all students together. Month shows one coloured chip per student per day (dashed = waiting, red = returned). Week is a student-by-day table with weekly totals against each limit. Day lists every entry with an Approve button and the paid days off. The Student filter above narrows the calendar to one student.
+
+## Erasing an account and signing up again
+
+Erase on the Accounts tab removes the profile and leaves a note in the `deletions` collection. The "requests" job (every ~10 minutes, or run it from the Actions tab) deletes that person's Firebase login too, so the same email can sign up fresh. If someone tries to sign up before that has run, or after a login was left behind, the sign-up form signs them in with the password they typed and they just send the request again. With a different password it sends them to Sign in and Forgot password. Re-paste `firestore.rules` after this change (a new `deletions` block).

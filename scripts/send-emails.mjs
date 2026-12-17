@@ -19,6 +19,13 @@ const cyc = cycleRange(new Date());
 const usersSnap = await db.collection("users").get();
 const users = {}; usersSnap.forEach((d) => { const x = d.data(); if (x.approved === true && x.name) users[d.id] = { name: x.name, email: x.email }; });
 if (mode === "requests") {
+  // Erased accounts: the site leaves a note in "deletions"; remove the login itself so the same email can sign up again.
+  for (const d of (await db.collection("deletions").get()).docs) {
+    if (DRY) { console.log("dry run: would delete the login for", d.data().email || d.id); continue; }
+    try { await admin.auth().deleteUser(d.id); console.log("deleted login", d.data().email || d.id); }
+    catch (e) { if (e.code !== "auth/user-not-found") { console.error("could not delete login", d.id, e.message); continue; } }
+    await d.ref.delete();
+  }
   // Email the supervisor once for each new account request, then mark it so it is never emailed twice.
   const fresh = newRequests(usersSnap.docs.map((d) => ({ id: d.id, data: d.data() })));
   if (!fresh.length) { console.log("no new account requests"); process.exit(0); }
