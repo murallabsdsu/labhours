@@ -1,4 +1,4 @@
-import * as F from "./fb.js?v=28";
+import * as F from "./fb.js?v=30";
 const { auth, db } = F;
 
 const DEF_LOCS = ["Lab", "Greenhouse", "Field", "Computer or office", "Other"];
@@ -202,7 +202,7 @@ async function startSession(u) {
 function onErr(e) { banner(e && e.code === "permission-denied" ? "You don't have access to this data." : "Could not load the log. Reload the page."); }
 
 function go(v) { if (v === view) return; view = v; try { history.pushState({ v }, "", "#" + v); } catch (e) {} render(); }
-window.addEventListener("popstate", (e) => { const v = e.state && e.state.v; if (me && (v === "dash" || v === "acc" || v === "set" || v === "prof") && v !== view) { view = v; render(); } else if (me && !v && view !== "dash") { view = "dash"; render(); } });
+window.addEventListener("popstate", (e) => { const v = e.state && e.state.v; if (me && (v === "dash" || v === "acc" || v === "set" || v === "prof" || v === "stats") && v !== view) { view = v; render(); } else if (me && !v && view !== "dash") { view = "dash"; render(); } });
 function drawTabs(t) { const tabs = $("tabs"); tabs.hidden = false;
   tabs.innerHTML = t.map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${view === k}">${l}${k === "acc" && pendingUsers().length ? " (" + pendingUsers().length + ")" : ""}</button>`).join("");
   tabs.querySelectorAll("button").forEach((b) => (b.onclick = () => go(b.dataset.v))); }
@@ -241,16 +241,17 @@ function render() {
   const tabs = $("tabs");
   if (isAdmin) {
     tabs.hidden = false;
-    drawTabs([["dash", "Dashboard"], ["acc", "Accounts"], ["set", "Settings"], ["prof", "Profile"]]);
+    drawTabs([["dash", "Dashboard"], ["stats", "Stats"], ["acc", "Accounts"], ["set", "Settings"], ["prof", "Profile"]]);
     const ae = document.activeElement; if (ae && ae.closest && ae.closest("#main") && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return;
-    if (view === "dash") renderDash(); else if (view === "acc") renderAccounts(); else if (view === "prof") renderProfile(); else renderSettings();
+    if (view === "dash") renderDash(); else if (view === "stats") renderStatsAdmin(); else if (view === "acc") renderAccounts(); else if (view === "prof") renderProfile(); else renderSettings();
   } else {
     tabs.hidden = true;
     if (!profile) return;
     if (profile.missing) { renderMissing(); return; }
     if (!profile.approved && profile.denied) { $("main").innerHTML = `<div class="card narrow"><h2>Request not approved</h2><p class="muted">The lab supervisor did not approve the account ${esc(me.email)}. Please contact the supervisor directly.</p></div>`; return; }
     if (!profile.approved) { $("main").innerHTML = `<div class="card narrow"><h2>Waiting for the supervisor</h2><p class="muted">Your account (${esc(me.email)}) was created. When the lab supervisor approves it, this page will show your log form. You can close this page and come back later.</p></div>`; return; }
-    drawTabs([["dash", "My hours"], ["prof", "Profile"]]);
+    drawTabs([["dash", "My hours"], ["stats", "My stats"], ["prof", "Profile"]]);
+    if (view === "stats") { renderStats(); return; }
     if (view === "prof") { const ae2 = document.activeElement; if (!(ae2 && ae2.closest && ae2.closest("#main") && /INPUT/.test(ae2.tagName))) renderProfile(); return; }
     const ae = document.activeElement; if (ae && ae.closest && ae.closest("#wk") && /INPUT|TEXTAREA|SELECT|BUTTON/.test(ae.tagName)) return;
     if (ae && ae.closest && ae.closest("#log-wrap, #bank") && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) { renderMineOnly(); renderWeek(); return; }
@@ -261,6 +262,88 @@ function renderMissing() {
   $("main").innerHTML = `<div class="card narrow"><h2>Finish setting up</h2><p class="muted">Your account has no profile yet.</p><input id="mn" placeholder="Your full name" maxlength="40"><div class="err" id="mn-e"></div><button class="btn primary" id="mn-b">Send to supervisor</button></div>`;
   $("mn-b").onclick = async () => { const nm = $("mn").value.trim().replace(/\s+/g, " "); if (!NAME_RE.test(nm)) { $("mn-e").textContent = "Enter your name using letters only."; return; }
     try { await F.setDoc(F.doc(db, "users", me.uid), { email: me.email || "", requestedName: nm, approved: false, createdAt: F.serverTimestamp() }); } catch (e) { $("mn-e").textContent = errMsg(e); } };
+}
+
+
+/* ---------- statistics (students and supervisor) ---------- */
+let stPer = "week", stAnchor = todayS, stBy = "task";
+const normW = (t) => (t || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+const stRange = () => { if (stPer === "week") { const a = mondayOf(stAnchor); return [a, addDays(a, 6)]; } const ym = stAnchor.slice(0, 7), p = ym.split("-").map(Number); return [ym + "-01", ym + "-" + pad(new Date(p[0], p[1], 0).getDate())]; };
+const stTitle = () => { const [a, b] = stRange(); return stPer === "week" ? shortDate(a) + " to " + shortDate(b) + ", " + b.slice(0, 4) : monthLabel(a.slice(0, 7)); };
+const stNav = (n) => { if (n === 0) stAnchor = todayS; else if (stPer === "week") stAnchor = addDays(mondayOf(stAnchor), 7 * n); else stAnchor = shiftMonth(stAnchor.slice(0, 7), n) + "-01"; if (stAnchor > todayS) stAnchor = todayS; };
+const stAtEnd = () => stRange()[1] >= todayS;
+const counted = (r) => r.status !== "returned";
+const sumH = (a) => r2(a.reduce((x, r) => x + r.hours, 0));
+function workAgg(rs, by) {
+  const m = {};
+  rs.filter(counted).forEach((r) => {
+    const raw = by === "loc" ? (r.loc || "").trim() : (r.task || "").trim().replace(/\s+/g, " "), k = by === "loc" ? (raw || "(not given)") : (normW(raw) || "(not described)");
+    const o = m[k] || (m[k] = { key: k, hours: 0, ap: 0, pe: 0, who: {}, forms: {} });
+    o.hours += r.hours; if (r.status === "approved") o.ap += r.hours; else o.pe += r.hours; o.who[r.uid] = (o.who[r.uid] || 0) + r.hours; o.forms[raw] = (o.forms[raw] || 0) + 1;
+  });
+  return Object.values(m).map((o) => { const top = Object.keys(o.forms).sort((a, b) => o.forms[b] - o.forms[a])[0] || ""; return { ...o, hours: r2(o.hours), ap: r2(o.ap), pe: r2(o.pe), label: o.key.startsWith("(") ? o.key : top.charAt(0).toUpperCase() + top.slice(1) }; }).sort((a, b) => b.hours - a.hours || a.label.localeCompare(b.label));
+}
+const sbar = (ap, pe, max) => `<div class="sbar" role="img" aria-label="${fh(ap)} approved, ${fh(pe)} waiting"><i class="a" style="width:${max ? (ap / max) * 100 : 0}%"></i><i class="p" style="width:${max ? (pe / max) * 100 : 0}%"></i></div>`;
+function trendChart(items, cap) {
+  const max = Math.max(1, cap || 0, ...items.map((i) => i.ap + i.pe)) * 1.08;
+  return `<div class="trend"><div class="tplot">${cap ? `<div class="tcap" style="bottom:${(cap / max) * 100}%"><span>limit ${fh(cap)} h</span></div>` : ""}${items.map((i) => `<div class="tc${i.cur ? " cur" : ""}" title="${esc(i.title || i.label)}: ${fh(i.ap + i.pe)} h"><div class="tb"><i class="a" style="height:${(i.ap / max) * 100}%"></i><i class="p" style="height:${(i.pe / max) * 100}%"></i></div></div>`).join("")}</div><div class="tlab">${items.map((i) => `<div class="${i.cur ? "cur" : ""}"><small>${esc(i.label)}</small><b class="mono">${fh(i.ap + i.pe)}</b></div>`).join("")}</div></div>`;
+}
+const stLegend = '<div class="mleg"><span><i class="dot ok"></i>Approved</span><span><i class="dot warn"></i>Waiting for approval</span><span class="muted">Returned entries are not counted.</span></div>';
+function stControls() {
+  const sw = (id, opts, cur) => `<div class="vsw" role="group">${opts.map(([k, l]) => `<button type="button" class="${cur === k ? "on" : ""}" data-${id}="${k}" aria-pressed="${cur === k}">${l}</button>`).join("")}</div>`;
+  return `<div class="stctl">${sw("stper", [["week", "Week"], ["month", "Month"]], stPer)}<div class="ctrl"><button class="btn sm" type="button" data-stnav="-1" aria-label="Previous">‹</button><span class="mlabel">${esc(stTitle())}</span><button class="btn sm" type="button" data-stnav="1" aria-label="Next"${stAtEnd() ? " disabled" : ""}>›</button>${stAtEnd() && stAnchor === todayS ? "" : '<button class="btn sm" type="button" data-stnav="0">Today</button>'}</div>${sw("stby", [["task", "By work done"], ["loc", "By place"]], stBy)}</div>`;
+}
+function wireStats(box) {
+  box.onclick = (ev) => {
+    const p = ev.target.closest("[data-stper]"); if (p) { stPer = p.dataset.stper; render(); return; }
+    const b = ev.target.closest("[data-stby]"); if (b) { stBy = b.dataset.stby; render(); return; }
+    const n = ev.target.closest("[data-stnav]"); if (n) { stNav(Number(n.dataset.stnav)); render(); }
+  };
+}
+const kpi = (l, v, sub) => `<div class="kpi"><small>${esc(l)}</small><b class="mono">${v}</b>${sub ? `<span class="muted">${sub}</span>` : ""}</div>`;
+function workTable(agg, total, showN) {
+  if (!agg.length) return '<p class="empty">No hours logged in this period.</p>';
+  const max = agg[0].hours;
+  return `<div class="scroll"><table class="wt"><thead><tr><th>${stBy === "loc" ? "Place" : "Work"}</th><th class="n">Hours</th><th class="bcol"></th><th class="n">Share</th><th class="n">Approved</th><th class="n">Waiting</th>${showN ? '<th class="n">Students</th>' : ""}</tr></thead><tbody>${agg.map((o) => `<tr><td>${esc(o.label)}</td><td class="n mono"><b>${fh(o.hours)}</b></td><td class="bcol">${sbar(o.ap, o.pe, max)}</td><td class="n mono">${total ? Math.round((o.hours / total) * 100) : 0}%</td><td class="n mono">${fh(o.ap)}</td><td class="n mono">${fh(o.pe)}</td>${showN ? `<td class="n mono">${Object.keys(o.who).length}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+}
+const weeksBack = (a, n) => Array.from({ length: n }, (_, i) => addDays(mondayOf(a), -7 * (n - 1 - i)));
+const monthsBack = (a, n) => Array.from({ length: n }, (_, i) => shiftMonth(a.slice(0, 7), -(n - 1 - i)));
+function periodSeries(rs) {
+  if (stPer === "week") return weeksBack(stAnchor, 8).map((w) => { const x = rs.filter((r) => counted(r) && r.date >= w && r.date <= addDays(w, 6)); return { label: shortDate(w), title: "Week of " + shortDate(w), ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")), cur: w === mondayOf(stAnchor) }; });
+  return monthsBack(stAnchor, 6).map((m) => { const x = rs.filter((r) => counted(r) && r.date.slice(0, 7) === m); return { label: parseD(m + "-01").toLocaleDateString("en-US", { month: "short" }), title: monthLabel(m), ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")), cur: m === stAnchor.slice(0, 7) }; });
+}
+function innerSeries(rs) {
+  const [a, b] = stRange();
+  if (stPer === "week") return Array.from({ length: 7 }, (_, i) => { const d = addDays(a, i), x = rs.filter((r) => counted(r) && r.date === d); return { label: DOW[i], title: longDate(d), ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")), cur: d === todayS }; });
+  const out = []; for (let w = mondayOf(a); w <= b; w = addDays(w, 7)) { const lo = w < a ? a : w, hi = addDays(w, 6) > b ? b : addDays(w, 6), x = rs.filter((r) => counted(r) && r.date >= lo && r.date <= hi); out.push({ label: shortDate(lo), title: shortDate(lo) + " to " + shortDate(hi), ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")), cur: todayS >= lo && todayS <= hi }); }
+  return out;
+}
+function renderStats() {
+  const [a, b] = stRange(), mine = rows().filter((r) => r.uid === me.uid), rs = mine.filter((r) => r.date >= a && r.date <= b), cnt = rs.filter(counted);
+  const tot = sumH(cnt), ap = sumH(cnt.filter((r) => r.status === "approved")), pe = r2(tot - ap), days = new Set(cnt.map((r) => r.date)).size, cap = capOf(me.uid), agg = workAgg(rs, stBy);
+  let h = `<div class="card"><div class="mhead"><h2>My statistics</h2></div>${stControls()}
+   <div class="kpis">${kpi(stPer === "week" ? "Hours this week" : "Hours this month", fh(tot), stPer === "week" && cap ? "of " + fh(cap) + " h weekly limit" : "")}${kpi("Approved", fh(ap))}${kpi("Waiting", fh(pe))}${kpi("Days worked", String(days))}${kpi("Average per day worked", days ? fh(r2(tot / days)) : "0")}</div></div>
+   <div class="card"><h3>${stBy === "loc" ? "Where your hours went" : "What your hours went into"}</h3>${workTable(agg, tot, false)}</div>
+   <div class="log-grid"><div class="card"><h3>${stPer === "week" ? "Hours by day" : "Hours by week"}</h3>${trendChart(innerSeries(rs), stPer === "week" ? 0 : 0)}${stLegend}</div>
+   <div class="card"><h3>${stPer === "week" ? "Last 8 weeks" : "Last 6 months"}</h3>${trendChart(periodSeries(mine), stPer === "week" ? cap : 0)}${stLegend}</div></div>`;
+  $("main").innerHTML = h; wireStats($("main"));
+}
+function renderStatsAdmin() {
+  const [a, b] = stRange(), studs = approvedStudents(), all = rows().filter((r) => studs.includes(r.uid)), rs = all.filter((r) => r.date >= a && r.date <= b), cnt = rs.filter(counted);
+  const tot = sumH(cnt), ap = sumH(cnt.filter((r) => r.status === "approved")), pe = r2(tot - ap), who = new Set(cnt.map((r) => r.uid)), agg = workAgg(rs, stBy);
+  let h = `<div class="card"><div class="mhead"><h2>Statistics</h2></div>${stControls()}
+   <div class="kpis">${kpi("Total hours", fh(tot))}${kpi("Approved", fh(ap))}${kpi("Waiting", fh(pe))}${kpi("Students who worked", who.size + " of " + studs.length)}${kpi("Average per student who worked", who.size ? fh(r2(tot / who.size)) : "0")}</div></div>
+   <div class="card"><h3>All students: ${stBy === "loc" ? "hours by place" : "hours by work"}</h3>${workTable(agg, tot, true)}</div>`;
+  /* every student, what their hours went into */
+  h += `<div class="card"><h3>Each student: ${stBy === "loc" ? "hours by place" : "hours by work"}</h3><div class="scards">${studs.map((u) => {
+    const ur = rs.filter((r) => r.uid === u), uc = ur.filter(counted), ut = sumH(uc), ua = sumH(uc.filter((r) => r.status === "approved")), ag = workAgg(ur, stBy), cap = capOf(u);
+    return `<div class="scard" style="--c:${CV(u)}"><div class="who2"><i class="dot"></i><b>${esc(nameOf(u))}</b></div><div class="big mono">${fh(ut)}<small> h</small></div><div class="muted" style="font-size:12.5px">${fh(ua)} approved, ${fh(r2(ut - ua))} waiting${stPer === "week" && cap ? ` · limit ${fh(cap)} h` : ""}</div>${stPer === "week" && cap ? `<div class="sbar thin"><i class="${ut > cap ? "o" : "a"}" style="width:${Math.min(100, (ut / cap) * 100)}%"></i></div>` : ""}${ag.length ? `<ul class="wl2">${ag.map((o) => `<li><span>${esc(o.label)}</span><b class="mono">${fh(o.hours)}</b>${sbar(o.ap, o.pe, ag[0].hours)}</li>`).join("")}</ul>` : '<p class="empty" style="margin:8px 0 0">No hours.</p>'}</div>`; }).join("")}</div>${stLegend}</div>`;
+  /* matrix work x student */
+  if (agg.length && studs.length) h += `<div class="card"><h3>Work by student</h3><p class="muted" style="margin:0 0 8px">Hours in ${esc(stTitle())}.</p><div class="scroll"><table class="mx"><thead><tr><th>${stBy === "loc" ? "Place" : "Work"}</th>${studs.map((u) => `<th class="n"><i class="dot" style="--c:${CV(u)}"></i> ${esc(nameOf(u))}</th>`).join("")}<th class="n">Total</th></tr></thead><tbody>${agg.map((o) => `<tr><td>${esc(o.label)}</td>${studs.map((u) => `<td class="n mono">${o.who[u] ? fh(o.who[u]) : ""}</td>`).join("")}<td class="n mono"><b>${fh(o.hours)}</b></td></tr>`).join("")}</tbody><tfoot><tr><td>Total</td>${studs.map((u) => `<td class="n mono">${fh(sumH(cnt.filter((r) => r.uid === u)))}</td>`).join("")}<td class="n mono"><b>${fh(tot)}</b></td></tr></tfoot></table></div></div>`;
+  /* hours per week / month for each student */
+  const cols = stPer === "week" ? weeksBack(stAnchor, 8) : monthsBack(stAnchor, 6), inCol = (r, c) => (stPer === "week" ? r.date >= c && r.date <= addDays(c, 6) : r.date.slice(0, 7) === c), colLab = (c) => (stPer === "week" ? shortDate(c) : parseD(c + "-01").toLocaleDateString("en-US", { month: "short", year: "2-digit" }));
+  h += `<div class="card"><h3>${stPer === "week" ? "Hours per week, last 8 weeks" : "Hours per month, last 6 months"}</h3><div class="scroll"><table class="mx"><thead><tr><th>Student</th>${cols.map((c) => `<th class="n">${esc(colLab(c))}</th>`).join("")}</tr></thead><tbody>${studs.map((u) => `<tr><td><i class="dot" style="--c:${CV(u)}"></i> ${esc(nameOf(u))}</td>${cols.map((c) => { const v = sumH(all.filter((r) => r.uid === u && counted(r) && inCol(r, c))), cap = capOf(u); return `<td class="n mono${stPer === "week" && cap && v > cap ? " over" : ""}">${v ? fh(v) : ""}</td>`; }).join("")}</tr>`).join("")}</tbody><tfoot><tr><td>All students</td>${cols.map((c) => `<td class="n mono"><b>${fh(sumH(all.filter((r) => counted(r) && inCol(r, c))))}</b></td>`).join("")}</tr></tfoot></table></div>${stPer === "week" ? '<p class="tfoot-note">Red numbers are above that student\'s weekly limit.</p>' : ""}</div>`;
+  $("main").innerHTML = h; wireStats($("main"));
 }
 
 /* ---------- student view ---------- */

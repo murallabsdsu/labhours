@@ -96,3 +96,11 @@ Erase on the Accounts tab removes the profile and leaves a note in the `deletion
 ## Saving entries
 
 Nothing is saved until the student presses Save in the row. A saved entry shows as "Waiting for approval" and is read-only, with Edit and Delete buttons. Edit opens the row with Save and Cancel; saving sends it back to "Waiting for approval". Once the supervisor approves, the row is locked: no Edit and no Delete (the Firestore rules enforce this too). Unsaved typing is kept if the page refreshes in the background.
+
+## Statistics
+
+Students have a "My stats" tab and the supervisor has a "Stats" tab. Both switch between Week and Month (with ‹ › and Today) and between "By work done" and "By place". Hours not counted: returned entries. Approved and waiting hours are shown separately.
+
+Students see totals, hours by work, hours by day (week) or by week (month), and a last-8-weeks or last-6-months trend with the weekly limit marked. The supervisor sees overall totals and hours by work for all students, one card per student with what their hours went into and their weekly limit, a work-by-student table, and hours per week (last 8) or per month (last 6) for every student.
+
+"Work" is the free text students type in "Work done". It is grouped ignoring capital letters and punctuation, so "Threshing" and "threshing." count together, but "thresh" and "threshing" do not.
