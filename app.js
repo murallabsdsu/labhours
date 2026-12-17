@@ -1,4 +1,4 @@
-import * as F from "./fb.js?v=30";
+import * as F from "./fb.js?v=32";
 const { auth, db } = F;
 
 const DEF_LOCS = ["Lab", "Greenhouse", "Field", "Computer or office", "Other"];
@@ -268,12 +268,17 @@ function renderMissing() {
 /* ---------- statistics (students and supervisor) ---------- */
 let stPer = "week", stAnchor = todayS, stBy = "task";
 const normW = (t) => (t || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
-const stRange = () => { if (stPer === "week") { const a = mondayOf(stAnchor); return [a, addDays(a, 6)]; } const ym = stAnchor.slice(0, 7), p = ym.split("-").map(Number); return [ym + "-01", ym + "-" + pad(new Date(p[0], p[1], 0).getDate())]; };
-const stTitle = () => { const [a, b] = stRange(); return stPer === "week" ? shortDate(a) + " to " + shortDate(b) + ", " + b.slice(0, 4) : monthLabel(a.slice(0, 7)); };
-const stNav = (n) => { if (n === 0) stAnchor = todayS; else if (stPer === "week") stAnchor = addDays(mondayOf(stAnchor), 7 * n); else stAnchor = shiftMonth(stAnchor.slice(0, 7), n) + "-01"; if (stAnchor > todayS) stAnchor = todayS; };
+const rangeFor = (per, anc) => { if (per === "week") { const a = mondayOf(anc); return [a, addDays(a, 6)]; } if (per === "year") { const y = anc.slice(0, 4); return [y + "-01-01", y + "-12-31"]; } const ym = anc.slice(0, 7), p = ym.split("-").map(Number); return [ym + "-01", ym + "-" + pad(new Date(p[0], p[1], 0).getDate())]; };
+const stRange = () => rangeFor(stPer, stAnchor);
+const prevAnc = () => (stPer === "week" ? addDays(mondayOf(stAnchor), -7) : stPer === "month" ? shiftMonth(stAnchor.slice(0, 7), -1) + "-01" : (Number(stAnchor.slice(0, 4)) - 1) + "-01-01");
+const perWord = () => (stPer === "week" ? "week" : stPer === "month" ? "month" : "year");
+const stTitle = () => { const [a, b] = stRange(); return stPer === "week" ? shortDate(a) + " to " + shortDate(b) + ", " + b.slice(0, 4) : stPer === "month" ? monthLabel(a.slice(0, 7)) : a.slice(0, 4); };
+const stNav = (n) => { if (n === 0) stAnchor = todayS; else if (stPer === "week") stAnchor = addDays(mondayOf(stAnchor), 7 * n); else if (stPer === "month") stAnchor = shiftMonth(stAnchor.slice(0, 7), n) + "-01"; else stAnchor = (Number(stAnchor.slice(0, 4)) + n) + "-01-01"; if (stAnchor > todayS) stAnchor = todayS; };
 const stAtEnd = () => stRange()[1] >= todayS;
 const counted = (r) => r.status !== "returned";
 const sumH = (a) => r2(a.reduce((x, r) => x + r.hours, 0));
+const inR = (r, [a, b]) => r.date >= a && r.date <= b;
+const wcol = (i) => (i < 6 ? "var(--s" + (i + 1) + ")" : "var(--s8)");
 function workAgg(rs, by) {
   const m = {};
   rs.filter(counted).forEach((r) => {
@@ -288,61 +293,126 @@ function trendChart(items, cap) {
   const max = Math.max(1, cap || 0, ...items.map((i) => i.ap + i.pe)) * 1.08;
   return `<div class="trend"><div class="tplot">${cap ? `<div class="tcap" style="bottom:${(cap / max) * 100}%"><span>limit ${fh(cap)} h</span></div>` : ""}${items.map((i) => `<div class="tc${i.cur ? " cur" : ""}" title="${esc(i.title || i.label)}: ${fh(i.ap + i.pe)} h"><div class="tb"><i class="a" style="height:${(i.ap / max) * 100}%"></i><i class="p" style="height:${(i.pe / max) * 100}%"></i></div></div>`).join("")}</div><div class="tlab">${items.map((i) => `<div class="${i.cur ? "cur" : ""}"><small>${esc(i.label)}</small><b class="mono">${fh(i.ap + i.pe)}</b></div>`).join("")}</div></div>`;
 }
+function stackChart(cols, keys, labels) {
+  const max = Math.max(1, ...cols.map((c) => Object.values(c.parts).reduce((a, b) => a + b, 0))) * 1.08;
+  return `<div class="trend"><div class="tplot">${cols.map((c) => `<div class="tc${c.cur ? " cur" : ""}" title="${esc(c.title)}: ${fh(Object.values(c.parts).reduce((a, b) => a + b, 0))} h"><div class="tb">${keys.map((k, i) => (c.parts[k] ? `<i style="height:${(c.parts[k] / max) * 100}%;background:${wcol(i)}" title="${esc(labels[k])}: ${fh(c.parts[k])} h"></i>` : "")).join("")}</div></div>`).join("")}</div><div class="tlab">${cols.map((c) => `<div class="${c.cur ? "cur" : ""}"><small>${esc(c.label)}</small><b class="mono">${fh(Object.values(c.parts).reduce((a, b) => a + b, 0))}</b></div>`).join("")}</div></div>`;
+}
 const stLegend = '<div class="mleg"><span><i class="dot ok"></i>Approved</span><span><i class="dot warn"></i>Waiting for approval</span><span class="muted">Returned entries are not counted.</span></div>';
+function donut(agg, total) {
+  if (!total) return "";
+  const top = agg.slice(0, 6), rest = agg.slice(6), parts = top.map((o, i) => ({ label: o.label, h: o.hours, c: wcol(i) }));
+  if (rest.length) parts.push({ label: "Other (" + rest.length + ")", h: r2(rest.reduce((a, o) => a + o.hours, 0)), c: "var(--s8)" });
+  let off = 0;
+  const segs = parts.map((p) => { const len = (p.h / total) * 100, sg = `<circle r="15.9155" cx="21" cy="21" fill="none" style="stroke:${p.c}" stroke-width="6" stroke-dasharray="${len} ${100 - len}" stroke-dashoffset="${25 - off}"><title>${esc(p.label)}: ${fh(p.h)} h</title></circle>`; off += len; return sg; }).join("");
+  return `<svg viewBox="0 0 42 42" class="donut" role="img" aria-label="Share of hours by work"><circle r="15.9155" cx="21" cy="21" fill="none" style="stroke:var(--line-2)" stroke-width="6"/>${segs}<text x="21" y="21.5" text-anchor="middle" class="dn">${fh(total)}</text><text x="21" y="26.5" text-anchor="middle" class="dl">hours</text></svg>`;
+}
+function ring(v, cap) {
+  const pct = Math.min(100, (v / cap) * 100), over = v > cap;
+  return `<div class="ringbox"><svg viewBox="0 0 42 42" class="donut sm" role="img" aria-label="${fh(v)} of ${fh(cap)} hours"><circle r="15.9155" cx="21" cy="21" fill="none" style="stroke:var(--line-2)" stroke-width="5"/><circle r="15.9155" cx="21" cy="21" fill="none" style="stroke:${over ? "var(--bad)" : "var(--ok)"}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${pct} ${100 - pct}" stroke-dashoffset="25"/><text x="21" y="23" text-anchor="middle" class="dn">${Math.round((v / cap) * 100)}%</text></svg><div><small>Weekly limit</small><b class="mono">${fh(v)} / ${fh(cap)} h</b><span class="muted">${over ? fh(r2(v - cap)) + " h over the limit" : fh(r2(cap - v)) + " h left this week"}</span></div></div>`;
+}
+function heat(rs, ym) {
+  const p = ym.split("-").map(Number), first = ym + "-01", lead = (parseD(first).getDay() + 6) % 7, dim = new Date(p[0], p[1], 0).getDate(), by = {};
+  rs.filter(counted).forEach((r) => { by[r.date] = (by[r.date] || 0) + r.hours; });
+  const mx = Math.max(1, ...Object.values(by));
+  let h = `<div class="hcal">${DOW.map((x) => `<div class="mdow">${x}</div>`).join("")}`;
+  for (let k = 0; k < lead; k++) h += "<div></div>";
+  for (let n = 1; n <= dim; n++) { const d = ym + "-" + pad(n), v = r2(by[d] || 0); h += `<div class="hc${v ? "" : " z"}${v && v / mx > 0.55 ? " hi" : ""}${d === todayS ? " today" : ""}" style="--i:${v ? (0.18 + 0.82 * (v / mx)).toFixed(2) : 0}" title="${esc(longDate(d))}: ${fh(v)} h"><small>${n}</small>${v ? `<b class="mono">${fh(v)}</b>` : ""}</div>`; }
+  return h + '</div><div class="mleg"><span class="muted">Darker = more hours that day</span></div>';
+}
+const dlt = (cur, prev) => { const d = r2(cur - prev); return `<span class="dlt${d > 0 ? " up" : d < 0 ? " dn" : ""}">${d > 0 ? "▲ " + fh(d) : d < 0 ? "▼ " + fh(-d) : "no change"} h vs last ${perWord()}</span>`; };
+function jumpOptions() {
+  const cur = stPer === "week" ? mondayOf(stAnchor) : stPer === "month" ? stAnchor.slice(0, 7) : stAnchor.slice(0, 4);
+  const opts = [];
+  if (stPer === "week") for (let i = 0; i < 40; i++) { const w = addDays(mondayOf(todayS), -7 * i); opts.push([w, shortDate(w) + " to " + shortDate(addDays(w, 6)) + (i === 0 ? " (this week)" : ""), w]); }
+  else if (stPer === "month") for (let i = 0; i < 24; i++) { const m = shiftMonth(todayS.slice(0, 7), -i); opts.push([m + "-01", monthLabel(m) + (i === 0 ? " (this month)" : ""), m]); }
+  else for (let i = 0; i < 5; i++) { const y = String(Number(todayS.slice(0, 4)) - i); opts.push([y + "-01-01", y, y]); }
+  return `<select data-stjump aria-label="Jump to an earlier ${perWord()}">${opts.map(([v, l, k]) => `<option value="${v}"${k === cur ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+}
 function stControls() {
   const sw = (id, opts, cur) => `<div class="vsw" role="group">${opts.map(([k, l]) => `<button type="button" class="${cur === k ? "on" : ""}" data-${id}="${k}" aria-pressed="${cur === k}">${l}</button>`).join("")}</div>`;
-  return `<div class="stctl">${sw("stper", [["week", "Week"], ["month", "Month"]], stPer)}<div class="ctrl"><button class="btn sm" type="button" data-stnav="-1" aria-label="Previous">‹</button><span class="mlabel">${esc(stTitle())}</span><button class="btn sm" type="button" data-stnav="1" aria-label="Next"${stAtEnd() ? " disabled" : ""}>›</button>${stAtEnd() && stAnchor === todayS ? "" : '<button class="btn sm" type="button" data-stnav="0">Today</button>'}</div>${sw("stby", [["task", "By work done"], ["loc", "By place"]], stBy)}</div>`;
+  return `<div class="stctl">${sw("stper", [["week", "Week"], ["month", "Month"], ["year", "Year"]], stPer)}<div class="ctrl"><button class="btn sm" type="button" data-stnav="-1" aria-label="Previous ${perWord()}">‹ Previous</button><span class="mlabel">${esc(stTitle())}</span><button class="btn sm" type="button" data-stnav="1" aria-label="Next ${perWord()}"${stAtEnd() ? " disabled" : ""}>Next ›</button>${stAtEnd() && stAnchor === todayS ? "" : '<button class="btn sm" type="button" data-stnav="0">Today</button>'}${jumpOptions()}</div>${sw("stby", [["task", "By work done"], ["loc", "By place"]], stBy)}</div>`;
 }
 function wireStats(box) {
+  const redo = () => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); render(); };
   box.onclick = (ev) => {
-    const p = ev.target.closest("[data-stper]"); if (p) { stPer = p.dataset.stper; render(); return; }
-    const b = ev.target.closest("[data-stby]"); if (b) { stBy = b.dataset.stby; render(); return; }
-    const n = ev.target.closest("[data-stnav]"); if (n) { stNav(Number(n.dataset.stnav)); render(); }
+    const p = ev.target.closest("[data-stper]"); if (p) { stPer = p.dataset.stper; redo(); return; }
+    const b = ev.target.closest("[data-stby]"); if (b) { stBy = b.dataset.stby; redo(); return; }
+    const n = ev.target.closest("[data-stnav]"); if (n) { stNav(Number(n.dataset.stnav)); redo(); return; }
+    if (ev.target.closest("[data-stcsv]")) statsCsv();
   };
+  box.onchange = (ev) => { const j = ev.target.closest("[data-stjump]"); if (j) { stAnchor = j.value > todayS ? todayS : j.value; redo(); } };
 }
 const kpi = (l, v, sub) => `<div class="kpi"><small>${esc(l)}</small><b class="mono">${v}</b>${sub ? `<span class="muted">${sub}</span>` : ""}</div>`;
 function workTable(agg, total, showN) {
   if (!agg.length) return '<p class="empty">No hours logged in this period.</p>';
   const max = agg[0].hours;
-  return `<div class="scroll"><table class="wt"><thead><tr><th>${stBy === "loc" ? "Place" : "Work"}</th><th class="n">Hours</th><th class="bcol"></th><th class="n">Share</th><th class="n">Approved</th><th class="n">Waiting</th>${showN ? '<th class="n">Students</th>' : ""}</tr></thead><tbody>${agg.map((o) => `<tr><td>${esc(o.label)}</td><td class="n mono"><b>${fh(o.hours)}</b></td><td class="bcol">${sbar(o.ap, o.pe, max)}</td><td class="n mono">${total ? Math.round((o.hours / total) * 100) : 0}%</td><td class="n mono">${fh(o.ap)}</td><td class="n mono">${fh(o.pe)}</td>${showN ? `<td class="n mono">${Object.keys(o.who).length}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+  return `<div class="scroll"><table class="wt"><thead><tr><th>${stBy === "loc" ? "Place" : "Work"}</th><th class="n">Hours</th><th class="bcol"></th><th class="n">Share</th><th class="n">Approved</th><th class="n">Waiting</th>${showN ? '<th class="n">Students</th>' : ""}</tr></thead><tbody>${agg.map((o, i) => `<tr><td><i class="sw" style="background:${wcol(i)}"></i>${esc(o.label)}</td><td class="n mono"><b>${fh(o.hours)}</b></td><td class="bcol">${sbar(o.ap, o.pe, max)}</td><td class="n mono">${total ? Math.round((o.hours / total) * 100) : 0}%</td><td class="n mono">${fh(o.ap)}</td><td class="n mono">${fh(o.pe)}</td>${showN ? `<td class="n mono">${Object.keys(o.who).length}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
 }
 const weeksBack = (a, n) => Array.from({ length: n }, (_, i) => addDays(mondayOf(a), -7 * (n - 1 - i)));
 const monthsBack = (a, n) => Array.from({ length: n }, (_, i) => shiftMonth(a.slice(0, 7), -(n - 1 - i)));
-function periodSeries(rs) {
-  if (stPer === "week") return weeksBack(stAnchor, 8).map((w) => { const x = rs.filter((r) => counted(r) && r.date >= w && r.date <= addDays(w, 6)); return { label: shortDate(w), title: "Week of " + shortDate(w), ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")), cur: w === mondayOf(stAnchor) }; });
-  return monthsBack(stAnchor, 6).map((m) => { const x = rs.filter((r) => counted(r) && r.date.slice(0, 7) === m); return { label: parseD(m + "-01").toLocaleDateString("en-US", { month: "short" }), title: monthLabel(m), ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")), cur: m === stAnchor.slice(0, 7) }; });
+const yearsBack = (a, n) => Array.from({ length: n }, (_, i) => String(Number(a.slice(0, 4)) - (n - 1 - i)));
+/* columns for the "trend" chart: weeks, months or years, ending at the selected period */
+function trendCols() {
+  if (stPer === "week") return weeksBack(stAnchor, 8).map((w) => ({ label: shortDate(w), title: "Week of " + shortDate(w), test: (r) => r.date >= w && r.date <= addDays(w, 6), cur: w === mondayOf(stAnchor) }));
+  if (stPer === "month") return monthsBack(stAnchor, 6).map((m) => ({ label: parseD(m + "-01").toLocaleDateString("en-US", { month: "short" }), title: monthLabel(m), test: (r) => r.date.slice(0, 7) === m, cur: m === stAnchor.slice(0, 7) }));
+  return yearsBack(stAnchor, 4).map((y) => ({ label: y, title: y, test: (r) => r.date.slice(0, 4) === y, cur: y === stAnchor.slice(0, 4) }));
 }
-function innerSeries(rs) {
+/* columns inside the selected period: days of a week, weeks of a month, months of a year */
+function innerCols() {
   const [a, b] = stRange();
-  if (stPer === "week") return Array.from({ length: 7 }, (_, i) => { const d = addDays(a, i), x = rs.filter((r) => counted(r) && r.date === d); return { label: DOW[i], title: longDate(d), ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")), cur: d === todayS }; });
-  const out = []; for (let w = mondayOf(a); w <= b; w = addDays(w, 7)) { const lo = w < a ? a : w, hi = addDays(w, 6) > b ? b : addDays(w, 6), x = rs.filter((r) => counted(r) && r.date >= lo && r.date <= hi); out.push({ label: shortDate(lo), title: shortDate(lo) + " to " + shortDate(hi), ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")), cur: todayS >= lo && todayS <= hi }); }
+  if (stPer === "week") return Array.from({ length: 7 }, (_, i) => { const d = addDays(a, i); return { label: DOW[i], title: longDate(d), test: (r) => r.date === d, cur: d === todayS }; });
+  if (stPer === "year") return Array.from({ length: 12 }, (_, i) => { const m = a.slice(0, 4) + "-" + pad(i + 1); return { label: parseD(m + "-01").toLocaleDateString("en-US", { month: "short" }), title: monthLabel(m), test: (r) => r.date.slice(0, 7) === m, cur: m === todayS.slice(0, 7) }; });
+  const out = []; for (let w = mondayOf(a); w <= b; w = addDays(w, 7)) { const lo = w < a ? a : w, hi = addDays(w, 6) > b ? b : addDays(w, 6); out.push({ label: shortDate(lo), title: shortDate(lo) + " to " + shortDate(hi), test: (r) => r.date >= lo && r.date <= hi, cur: todayS >= lo && todayS <= hi }); }
   return out;
 }
+const toSeries = (cols, rs) => cols.map((c) => { const x = rs.filter((r) => counted(r) && c.test(r)); return { ...c, ap: sumH(x.filter((r) => r.status === "approved")), pe: sumH(x.filter((r) => r.status !== "approved")) }; });
+const workCard = (agg, tot, showN) => `<div class="card"><h3>${stBy === "loc" ? "Where the hours went" : "What the hours went into"}</h3><div class="wsplit">${tot ? `<div class="wdonut">${donut(agg, tot)}</div>` : ""}<div class="wtab">${workTable(agg, tot, showN)}</div></div></div>`;
+const heatCard = (rs) => (stPer === "month" ? `<div class="card"><h3>Day by day</h3>${heat(rs, stAnchor.slice(0, 7))}</div>` : "");
 function renderStats() {
-  const [a, b] = stRange(), mine = rows().filter((r) => r.uid === me.uid), rs = mine.filter((r) => r.date >= a && r.date <= b), cnt = rs.filter(counted);
-  const tot = sumH(cnt), ap = sumH(cnt.filter((r) => r.status === "approved")), pe = r2(tot - ap), days = new Set(cnt.map((r) => r.date)).size, cap = capOf(me.uid), agg = workAgg(rs, stBy);
-  let h = `<div class="card"><div class="mhead"><h2>My statistics</h2></div>${stControls()}
-   <div class="kpis">${kpi(stPer === "week" ? "Hours this week" : "Hours this month", fh(tot), stPer === "week" && cap ? "of " + fh(cap) + " h weekly limit" : "")}${kpi("Approved", fh(ap))}${kpi("Waiting", fh(pe))}${kpi("Days worked", String(days))}${kpi("Average per day worked", days ? fh(r2(tot / days)) : "0")}</div></div>
-   <div class="card"><h3>${stBy === "loc" ? "Where your hours went" : "What your hours went into"}</h3>${workTable(agg, tot, false)}</div>
-   <div class="log-grid"><div class="card"><h3>${stPer === "week" ? "Hours by day" : "Hours by week"}</h3>${trendChart(innerSeries(rs), stPer === "week" ? 0 : 0)}${stLegend}</div>
-   <div class="card"><h3>${stPer === "week" ? "Last 8 weeks" : "Last 6 months"}</h3>${trendChart(periodSeries(mine), stPer === "week" ? cap : 0)}${stLegend}</div></div>`;
+  const R = stRange(), mine = rows().filter((r) => r.uid === me.uid), rs = mine.filter((r) => inR(r, R)), cnt = rs.filter(counted), pr = mine.filter((r) => inR(r, rangeFor(stPer, prevAnc())) && counted(r));
+  const tot = sumH(cnt), ap = sumH(cnt.filter((r) => r.status === "approved")), pe = r2(tot - ap), days = new Set(cnt.map((r) => r.date)).size, cap = capOf(me.uid), agg = workAgg(rs, stBy), ptot = sumH(pr);
+  const busy = (() => { const m = {}; cnt.forEach((r) => (m[r.date] = (m[r.date] || 0) + r.hours)); const k = Object.keys(m).sort((a, b) => m[b] - m[a])[0]; return k ? shortDate(k) + ", " + fh(r2(m[k])) + " h" : "none"; })();
+  const h = `<div class="card"><div class="mhead"><h2>My statistics</h2></div>${stControls()}
+   <div class="kpis">${stPer === "week" && cap ? `<div class="kpi wide">${ring(tot, cap)}</div>` : kpi("Hours", fh(tot), dlt(tot, ptot))}${stPer === "week" && cap ? kpi("Hours", fh(tot), dlt(tot, ptot)) : ""}${kpi("Approved", fh(ap), tot ? Math.round((ap / tot) * 100) + "% of the hours" : "")}${kpi("Waiting for approval", fh(pe))}${kpi("Days worked", String(days))}${kpi("Average per day worked", days ? fh(r2(tot / days)) : "0")}${kpi("Busiest day", busy.split(", ")[0], busy.includes(",") ? busy.split(", ")[1] : "")}</div></div>
+   ${workCard(agg, tot, false)}
+   <div class="log-grid"><div class="card"><h3>${stPer === "week" ? "Hours by day" : stPer === "month" ? "Hours by week" : "Hours by month"}</h3>${trendChart(toSeries(innerCols(), rs), 0)}${stLegend}</div>
+   <div class="card"><h3>${stPer === "week" ? "Last 8 weeks" : stPer === "month" ? "Last 6 months" : "Last 4 years"}</h3>${trendChart(toSeries(trendCols(), mine), stPer === "week" ? cap : 0)}${stLegend}</div></div>
+   ${heatCard(rs)}`;
   $("main").innerHTML = h; wireStats($("main"));
 }
+function statsCsv() {
+  const [a, b] = stRange(), studs = approvedStudents(), rs = rows().filter((r) => studs.includes(r.uid) && inR(r, [a, b])), agg = workAgg(rs, stBy);
+  const L = [[stBy === "loc" ? "Place" : "Work"].concat(studs.map((u) => csvCell(nameOf(u))), ["Total", "Approved", "Waiting"]).join(",")];
+  agg.forEach((o) => L.push([csvCell(o.label)].concat(studs.map((u) => r2(o.who[u] || 0)), [o.hours, o.ap, o.pe]).join(",")));
+  downloadCsv("lab-stats-" + stPer + "-" + a + ".csv", "Period," + a + " to " + b + "\n" + L.join("\n"));
+}
 function renderStatsAdmin() {
-  const [a, b] = stRange(), studs = approvedStudents(), all = rows().filter((r) => studs.includes(r.uid)), rs = all.filter((r) => r.date >= a && r.date <= b), cnt = rs.filter(counted);
-  const tot = sumH(cnt), ap = sumH(cnt.filter((r) => r.status === "approved")), pe = r2(tot - ap), who = new Set(cnt.map((r) => r.uid)), agg = workAgg(rs, stBy);
+  const R = stRange(), studs = approvedStudents(), all = rows().filter((r) => studs.includes(r.uid)), rs = all.filter((r) => inR(r, R)), cnt = rs.filter(counted), pr = all.filter((r) => inR(r, rangeFor(stPer, prevAnc())) && counted(r));
+  const tot = sumH(cnt), ap = sumH(cnt.filter((r) => r.status === "approved")), pe = r2(tot - ap), who = new Set(cnt.map((r) => r.uid)), agg = workAgg(rs, stBy), ptot = sumH(pr);
+  const per = studs.map((u) => { const ur = cnt.filter((r) => r.uid === u), t = sumH(ur); return { u, t, ap: sumH(ur.filter((r) => r.status === "approved")), cap: capOf(u) }; });
+  /* things worth a look */
+  const ins = [];
+  if (stPer === "week") per.filter((x) => x.cap && x.t > x.cap).forEach((x) => ins.push(["bad", esc(nameOf(x.u)) + " is " + fh(r2(x.t - x.cap)) + " h over the weekly limit (" + fh(x.t) + " of " + fh(x.cap) + " h)."]));
+  per.filter((x) => r2(x.t - x.ap) > 0).forEach((x) => ins.push(["warn", esc(nameOf(x.u)) + " has " + fh(r2(x.t - x.ap)) + " h waiting for your approval."]));
+  if (R[0] <= todayS) per.filter((x) => x.t === 0).forEach((x) => ins.push(["info", esc(nameOf(x.u)) + " has not logged any hours in this " + perWord() + "."]));
+  if (agg.length && tot) ins.push(["ok", "Most hours went into <b>" + esc(agg[0].label) + "</b>: " + fh(agg[0].hours) + " h (" + Math.round((agg[0].hours / tot) * 100) + "%)."]);
+  const topS = per.slice().sort((a, b) => b.t - a.t)[0]; if (topS && topS.t > 0) ins.push(["ok", "Most hours logged: " + esc(nameOf(topS.u)) + ", " + fh(topS.t) + " h."]);
   let h = `<div class="card"><div class="mhead"><h2>Statistics</h2></div>${stControls()}
-   <div class="kpis">${kpi("Total hours", fh(tot))}${kpi("Approved", fh(ap))}${kpi("Waiting", fh(pe))}${kpi("Students who worked", who.size + " of " + studs.length)}${kpi("Average per student who worked", who.size ? fh(r2(tot / who.size)) : "0")}</div></div>
-   <div class="card"><h3>All students: ${stBy === "loc" ? "hours by place" : "hours by work"}</h3>${workTable(agg, tot, true)}</div>`;
-  /* every student, what their hours went into */
+   <div class="kpis">${kpi("Total hours", fh(tot), dlt(tot, ptot))}${kpi("Approved", fh(ap), tot ? Math.round((ap / tot) * 100) + "% of the hours" : "")}${kpi("Waiting", fh(pe))}${kpi("Students who worked", who.size + " of " + studs.length)}${kpi("Average per student who worked", who.size ? fh(r2(tot / who.size)) : "0")}${kpi("Work types", String(agg.filter((o) => !o.key.startsWith("(")).length))}</div></div>
+   <div class="card"><h3>Worth a look</h3>${ins.length ? `<ul class="ins">${ins.map(([c, t]) => `<li class="${c}"><i></i><span>${t}</span></li>`).join("")}</ul>` : '<p class="empty">Nothing needs attention.</p>'}</div>
+   ${workCard(agg, tot, true)}`;
+  /* team trend, stacked by work */
+  const tcols = trendCols(), keysAll = workAgg(all.filter((r) => tcols.some((c) => c.test(r))), stBy), keys = keysAll.slice(0, 5).map((o) => o.key), labels = {}; keysAll.forEach((o) => (labels[o.key] = o.label)); keys.push("~other"); labels["~other"] = "Other";
+  const scols = tcols.map((c) => { const parts = {}; all.filter((r) => counted(r) && c.test(r)).forEach((r) => { const raw = stBy === "loc" ? (r.loc || "").trim() || "(not given)" : normW(r.task) || "(not described)"; const k = keys.includes(raw) ? raw : "~other"; parts[k] = r2((parts[k] || 0) + r.hours); }); return { label: c.label, title: c.title, cur: c.cur, parts }; });
+  if (scols.some((c) => Object.keys(c.parts).length)) h += `<div class="card"><h3>What the team worked on over time</h3>${stackChart(scols, keys, labels)}<div class="mleg">${keys.filter((k) => scols.some((c) => c.parts[k])).map((k) => `<span><i class="sw" style="background:${wcol(keys.indexOf(k))}"></i>${esc(labels[k])}</span>`).join("")}</div></div>`;
+  if (stPer === "month") h += `<div class="card"><h3>Day by day, all students</h3>${heat(rs, stAnchor.slice(0, 7))}</div>`;
+  /* every student */
   h += `<div class="card"><h3>Each student: ${stBy === "loc" ? "hours by place" : "hours by work"}</h3><div class="scards">${studs.map((u) => {
-    const ur = rs.filter((r) => r.uid === u), uc = ur.filter(counted), ut = sumH(uc), ua = sumH(uc.filter((r) => r.status === "approved")), ag = workAgg(ur, stBy), cap = capOf(u);
-    return `<div class="scard" style="--c:${CV(u)}"><div class="who2"><i class="dot"></i><b>${esc(nameOf(u))}</b></div><div class="big mono">${fh(ut)}<small> h</small></div><div class="muted" style="font-size:12.5px">${fh(ua)} approved, ${fh(r2(ut - ua))} waiting${stPer === "week" && cap ? ` · limit ${fh(cap)} h` : ""}</div>${stPer === "week" && cap ? `<div class="sbar thin"><i class="${ut > cap ? "o" : "a"}" style="width:${Math.min(100, (ut / cap) * 100)}%"></i></div>` : ""}${ag.length ? `<ul class="wl2">${ag.map((o) => `<li><span>${esc(o.label)}</span><b class="mono">${fh(o.hours)}</b>${sbar(o.ap, o.pe, ag[0].hours)}</li>`).join("")}</ul>` : '<p class="empty" style="margin:8px 0 0">No hours.</p>'}</div>`; }).join("")}</div>${stLegend}</div>`;
-  /* matrix work x student */
-  if (agg.length && studs.length) h += `<div class="card"><h3>Work by student</h3><p class="muted" style="margin:0 0 8px">Hours in ${esc(stTitle())}.</p><div class="scroll"><table class="mx"><thead><tr><th>${stBy === "loc" ? "Place" : "Work"}</th>${studs.map((u) => `<th class="n"><i class="dot" style="--c:${CV(u)}"></i> ${esc(nameOf(u))}</th>`).join("")}<th class="n">Total</th></tr></thead><tbody>${agg.map((o) => `<tr><td>${esc(o.label)}</td>${studs.map((u) => `<td class="n mono">${o.who[u] ? fh(o.who[u]) : ""}</td>`).join("")}<td class="n mono"><b>${fh(o.hours)}</b></td></tr>`).join("")}</tbody><tfoot><tr><td>Total</td>${studs.map((u) => `<td class="n mono">${fh(sumH(cnt.filter((r) => r.uid === u)))}</td>`).join("")}<td class="n mono"><b>${fh(tot)}</b></td></tr></tfoot></table></div></div>`;
-  /* hours per week / month for each student */
-  const cols = stPer === "week" ? weeksBack(stAnchor, 8) : monthsBack(stAnchor, 6), inCol = (r, c) => (stPer === "week" ? r.date >= c && r.date <= addDays(c, 6) : r.date.slice(0, 7) === c), colLab = (c) => (stPer === "week" ? shortDate(c) : parseD(c + "-01").toLocaleDateString("en-US", { month: "short", year: "2-digit" }));
-  h += `<div class="card"><h3>${stPer === "week" ? "Hours per week, last 8 weeks" : "Hours per month, last 6 months"}</h3><div class="scroll"><table class="mx"><thead><tr><th>Student</th>${cols.map((c) => `<th class="n">${esc(colLab(c))}</th>`).join("")}</tr></thead><tbody>${studs.map((u) => `<tr><td><i class="dot" style="--c:${CV(u)}"></i> ${esc(nameOf(u))}</td>${cols.map((c) => { const v = sumH(all.filter((r) => r.uid === u && counted(r) && inCol(r, c))), cap = capOf(u); return `<td class="n mono${stPer === "week" && cap && v > cap ? " over" : ""}">${v ? fh(v) : ""}</td>`; }).join("")}</tr>`).join("")}</tbody><tfoot><tr><td>All students</td>${cols.map((c) => `<td class="n mono"><b>${fh(sumH(all.filter((r) => counted(r) && inCol(r, c))))}</b></td>`).join("")}</tr></tfoot></table></div>${stPer === "week" ? '<p class="tfoot-note">Red numbers are above that student\'s weekly limit.</p>' : ""}</div>`;
+    const ur = rs.filter((r) => r.uid === u), uc = ur.filter(counted), ut = sumH(uc), ua = sumH(uc.filter((r) => r.status === "approved")), ag = workAgg(ur, stBy), cap = capOf(u), pv = sumH(all.filter((r) => r.uid === u && counted(r) && inR(r, rangeFor(stPer, prevAnc()))));
+    return `<div class="scard" style="--c:${CV(u)}"><div class="who2"><i class="dot"></i><b>${esc(nameOf(u))}</b></div><div class="big mono">${fh(ut)}<small> h</small></div><div class="muted" style="font-size:12.5px">${fh(ua)} approved, ${fh(r2(ut - ua))} waiting${stPer === "week" && cap ? ` · limit ${fh(cap)} h` : ""}</div>${dlt(ut, pv)}${stPer === "week" && cap ? `<div class="sbar thin"><i class="${ut > cap ? "o" : "a"}" style="width:${Math.min(100, (ut / cap) * 100)}%"></i></div>` : ""}${ag.length ? `<ul class="wl2">${ag.map((o, i) => `<li><span><i class="sw" style="background:${wcol(i)}"></i>${esc(o.label)}</span><b class="mono">${fh(o.hours)}</b>${sbar(o.ap, o.pe, ag[0].hours)}</li>`).join("")}</ul>` : '<p class="empty" style="margin:8px 0 0">No hours.</p>'}</div>`; }).join("")}</div>${stLegend}</div>`;
+  if (agg.length && studs.length) h += `<div class="card"><div class="tbar"><h3 style="margin:0">Work by student</h3><button class="btn sm" type="button" data-stcsv>Download CSV</button></div><p class="muted" style="margin:6px 0 8px">Hours in ${esc(stTitle())}.</p><div class="scroll"><table class="mx"><thead><tr><th>${stBy === "loc" ? "Place" : "Work"}</th>${studs.map((u) => `<th class="n"><i class="dot" style="--c:${CV(u)}"></i> ${esc(nameOf(u))}</th>`).join("")}<th class="n">Total</th></tr></thead><tbody>${agg.map((o) => `<tr><td>${esc(o.label)}</td>${studs.map((u) => `<td class="n mono">${o.who[u] ? fh(r2(o.who[u])) : ""}</td>`).join("")}<td class="n mono"><b>${fh(o.hours)}</b></td></tr>`).join("")}</tbody><tfoot><tr><td>Total</td>${studs.map((u) => `<td class="n mono">${fh(sumH(cnt.filter((r) => r.uid === u)))}</td>`).join("")}<td class="n mono"><b>${fh(tot)}</b></td></tr></tfoot></table></div></div>`;
+  const cols = trendCols();
+  h += `<div class="card"><h3>${stPer === "week" ? "Hours per week, last 8 weeks" : stPer === "month" ? "Hours per month, last 6 months" : "Hours per year, last 4 years"}</h3><div class="scroll"><table class="mx"><thead><tr><th>Student</th>${cols.map((c) => `<th class="n${c.cur ? " cur" : ""}">${esc(c.label)}</th>`).join("")}</tr></thead><tbody>${studs.map((u) => `<tr><td><i class="dot" style="--c:${CV(u)}"></i> ${esc(nameOf(u))}</td>${cols.map((c) => { const v = sumH(all.filter((r) => r.uid === u && counted(r) && c.test(r))), cap = capOf(u); return `<td class="n mono${stPer === "week" && cap && v > cap ? " over" : ""}">${v ? fh(v) : ""}</td>`; }).join("")}</tr>`).join("")}</tbody><tfoot><tr><td>All students</td>${cols.map((c) => `<td class="n mono"><b>${fh(sumH(all.filter((r) => counted(r) && c.test(r))))}</b></td>`).join("")}</tr></tfoot></table></div>${stPer === "week" ? '<p class="tfoot-note">Red numbers are above that student\'s weekly limit.</p>' : ""}</div>`;
   $("main").innerHTML = h; wireStats($("main"));
 }
 

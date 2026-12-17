@@ -104,3 +104,5 @@ Students have a "My stats" tab and the supervisor has a "Stats" tab. Both switch
 Students see totals, hours by work, hours by day (week) or by week (month), and a last-8-weeks or last-6-months trend with the weekly limit marked. The supervisor sees overall totals and hours by work for all students, one card per student with what their hours went into and their weekly limit, a work-by-student table, and hours per week (last 8) or per month (last 6) for every student.
 
 "Work" is the free text students type in "Work done". It is grouped ignoring capital letters and punctuation, so "Threshing" and "threshing." count together, but "thresh" and "threshing" do not.
+
+Stats extras: Year view, a "Previous / Next" pair plus a jump list of earlier weeks, months and years, change versus the previous period, a donut of hours by work, a weekly-limit ring for students, a day-by-day heat calendar in month view, and for the supervisor a "Worth a look" list (over the limit, waiting for approval, no hours logged), a team chart stacked by work over time, and a CSV download of the work-by-student table.
