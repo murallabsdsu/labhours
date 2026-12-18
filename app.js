@@ -1,4 +1,4 @@
-import * as F from "./fb.js?v=32";
+import * as F from "./fb.js?v=33";
 const { auth, db } = F;
 
 const DEF_LOCS = ["Lab", "Greenhouse", "Field", "Computer or office", "Other"];
@@ -428,7 +428,7 @@ function renderStudent() {
     ${fields.map((f) => fieldHtml(f, "x-", null)).join("")}
     ${core.task.on ? `<label>${esc(core.task.label)}${core.task.hint ? `<small>${esc(core.task.hint)}</small>` : ""}<textarea id="f-task" maxlength="600"></textarea></label>` : ""}
     <div class="err" id="f-err" role="alert"></div>
-    <div class="btnrow"><button class="btn primary" id="f-submit" type="submit">${editingId ? "Save changes" : "Save entry"}</button><button class="btn" id="f-cancel" type="button" ${editingId ? "" : "hidden"}>Cancel</button></div></form>
+    <div class="btnrow"><button class="btn primary" id="f-submit" type="submit">${editingId ? "Save changes" : "Save entry"}</button>${editingId ? "" : '<button class="btn" id="f-more" type="button">Save and add another time</button>'}<button class="btn" id="f-cancel" type="button" ${editingId ? "" : "hidden"}>Cancel</button></div></form>
     <div class="card" id="mine"></div></div></details><div class="card" id="bank"></div>`;
   fillLocs(); renderWeek(); renderMineOnly(); renderBank();
   const calc = () => { const s = $("f-start").value, e = $("f-end").value; const m = s && e ? toMin(e) - toMin(s) : 0; $("f-hours").textContent = m > 0 ? fh(m / 60) + " h" : "0 h";
@@ -437,6 +437,7 @@ function renderStudent() {
   $("f-start").oninput = calc; $("f-end").oninput = calc; $("f-date").oninput = calc;
   $("f-cancel").onclick = () => { editingId = null; selLoc = ""; renderStudent(); };
   $("f").onsubmit = submitStudent;
+  if ($("f-more")) $("f-more").onclick = (ev) => submitStudent(ev, true);
   if ($("f-loc")) $("f-loc").onclick = (ev) => { const b = ev.target.closest("[data-loc]"); if (!b) return; selLoc = b.dataset.loc; fillLocs(); };
   if (editingId) { const r = rows().find((x) => x.id === editingId); if (r) { $("f-date").value = r.date; $("f-start").value = r.start; $("f-end").value = r.end; selLoc = r.loc; fillLocs(); if ($("f-place")) $("f-place").value = r.place; if ($("f-task")) $("f-task").value = r.task; fields.forEach((f) => { const el = $("x-" + f.key); if (el) el.value = (r.extra && r.extra[f.key]) || ""; }); calc(); } }
 }
@@ -457,8 +458,8 @@ function capMsg(uid, date, h, skipId) {
   const have = weekHours(uid, date, skipId);
   return have + h > cap + 0.0001 ? "Your weekly limit is " + fh(cap) + " h. You already have " + fh(have) + " h logged for the week of " + shortDate(mondayOf(date)) + ", so this entry would go over it. If you really worked these extra hours, tick the box under the times to log them as extra hours." : "";
 }
-async function submitStudent(ev) {
-  ev.preventDefault(); if (busy) return; refreshToday();
+async function submitStudent(ev, more) {
+  ev.preventDefault(); more = more === true; if (busy) return; refreshToday();
   const cur0 = editingId ? rows().find((x) => x.id === editingId) : null;
   const v = { date: $("f-date").value, start: $("f-start").value, end: $("f-end").value, loc: core.loc.on ? selLoc : (cur0 ? cur0.loc : ""), place: $("f-place") ? $("f-place").value.trim() : (cur0 ? cur0.place : ""), task: $("f-task") ? $("f-task").value.trim() : (cur0 ? cur0.task : "") };
   const err = $("f-err"); let m = v.start && v.end ? toMin(v.end) - toMin(v.start) : 0;
@@ -482,7 +483,9 @@ async function submitStudent(ev) {
   try {
     if (editingId) { body.updatedAt = F.serverTimestamp(); await F.updateDoc(F.doc(db, "entries", editingId), body); toast("Changes saved. It goes back to the supervisor for approval."); }
     else { body.createdAt = F.serverTimestamp(); await F.addDoc(F.collection(db, "entries"), body); toast("Saved. It counts once it is approved."); }
-    editingId = null; selLoc = ""; renderStudent();
+    const keep = more ? { date: v.date, loc: v.loc, place: v.place, task: v.task } : null;
+    editingId = null; selLoc = more ? v.loc : ""; renderStudent();
+    if (keep) { $("f-date").value = keep.date; if ($("f-place")) $("f-place").value = keep.place; if ($("f-task")) $("f-task").value = keep.task; fillLocs(); const d = $("more"); if (d) d.open = true; $("f-start").focus(); toast("Saved. Now add the next time slot for " + shortDate(keep.date) + "."); }
   } catch (e) { err.textContent = errMsg(e); $("f-submit").disabled = false; }
   busy = false;
 }
@@ -554,7 +557,7 @@ function renderWeek() {
     }
     mv.filter((t) => t.toDate === d).forEach((t) => { h += `<div class="wrow note"><div class="wd"></div><div class="wnote">Paid day off: <b>+${fh(t.hours)} h</b> moved from ${esc(shortDate(t.fromDate))} <span class="pill ${t.status === "approved" ? "ok" : "warn"}">${t.status === "approved" ? "Approved" : "Waiting for approval"}</span></div></div>`; });
     mv.filter((t) => t.fromDate === d).forEach((t) => { h += `<div class="wrow note"><div class="wd"></div><div class="wnote"><b>-${fh(t.hours)} h</b> moved to ${esc(shortDate(t.toDate))} <span class="pill ${t.status === "approved" ? "ok" : "warn"}">${t.status === "approved" ? "Approved" : "Waiting for approval"}</span></div></div>`; });
-    if (!future && !old) h += `<div class="wrow add"><div class="wd"></div><div><button class="btn sm" type="button" data-waddrow="${d}">+ Another time on ${DOW[i]}</button></div></div>`;
+    if (!future && !old) h += `<div class="wrow add"><div class="wd"></div><div><button class="btn sm slot" type="button" data-waddrow="${d}">+ Add another time slot on ${DOW[i]}</button></div></div>`;
   });
   h += `</div><div class="wfoot">${gridView === "day" ? `<span>This day <b class="mono">${fh(r2(wkRows.filter((r) => r.date === gridDay && r.status !== "returned").reduce((a, r) => a + r.hours, 0)))} h</b></span>` : ""}<span>${gridView === "day" ? "This week" : "Worked"} <b class="mono">${fh(worked)} h</b></span>${cap ? `<span>Weekly limit <b class="mono">${fh(cap)} h</b></span>` : ""}${cap && worked > cap ? `<span class="pill warn">${fh(worked - cap)} h extra</span>` : ""}${B.out || B.inn ? `<span>Moved out <b class="mono">${fh(B.out)} h</b></span><span>Moved in <b class="mono">${fh(B.inn)} h</b></span>` : ""}<span>Paid this week <b class="mono">${fh(B.paid)} h</b></span></div>`;
   box.innerHTML = h;
@@ -881,7 +884,7 @@ function addPanel(studs) {
    ${fields.map((x) => fieldHtml(x, "ax-", f.extra)).join("")}
    ${core.task.on ? `<label>${esc(core.task.label)}<textarea id="a-task" maxlength="600">${esc(f.task)}</textarea></label>` : ""}
    <label style="flex-direction:row;align-items:center;gap:8px"><input id="a-approve" type="checkbox"${f.approve ? " checked" : ""}> Approve it now</label>
-   <div class="err" role="alert">${esc(addErr)}</div><div class="btnrow"><button class="btn primary" type="button" data-act="add-save">Save entry</button></div></form>`;
+   <div class="err" role="alert">${esc(addErr)}</div><div class="btnrow"><button class="btn primary" type="button" data-act="add-save">Save entry</button><button class="btn" type="button" data-act="add-save-more">Save and add another time</button></div></form>`;
 }
 let aView = (() => { try { const v = localStorage.getItem("lh-aview"); if (v === "day" || v === "week" || v === "month") return v; } catch (e) {} return "month"; })(), aDay = todayS;
 function adminCal(all, studs) {
@@ -947,6 +950,7 @@ async function dashClick(ev, fr) {
     if (act === "csv") { downloadCsv("lab-hours-" + month + ".csv", buildCsv(fr, "Approved hours in " + month, aggregate(rs.filter((r) => r.date.slice(0, 7) === month), month), approvedStudents(), month)); return; }
     if (act === "add-open") { addOpen = !addOpen; addErr = ""; if (document.activeElement) document.activeElement.blur(); render(); return; }
     if (act === "add-save") { await saveAdded(b); return; }
+    if (act === "add-save-more") { await saveAdded(b, true); return; }
     if (act === "approve") { const r = find(); if (!r) return; b.disabled = true; await F.updateDoc(F.doc(db, "entries", id), { status: "approved", approvedHours: r.hours, approvedAt: F.serverTimestamp(), note: "" }); toast("Approved"); }
     else if (act === "delete") {
       if (armed !== "d" + id) { armed = "d" + id; clearTimeout(armTimer); armTimer = setTimeout(() => { armed = null; render(); }, 4000); b.textContent = "Tap again to delete"; return; }
@@ -968,7 +972,7 @@ async function dashClick(ev, fr) {
     }
   } catch (e) { toast(errMsg(e)); render(); }
 }
-async function saveAdded(btn) {
+async function saveAdded(btn, more) {
   const f = addForm, m = f.start && f.end ? toMin(f.end) - toMin(f.start) : 0, place = f.place.trim(), task = f.task.trim(); addErr = "";
   if (!f.uid) addErr = "Choose a student."; else if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date)) addErr = "Pick the date."; else if (f.date > todayS) addErr = "The date can't be in the future.";
   else if (!f.start || !f.end) addErr = "Enter start and end time."; else if (m <= 0) addErr = "End time must be after start time."; else if (m > 720) addErr = "One entry can't be longer than 12 hours.";
@@ -977,7 +981,7 @@ async function saveAdded(btn) {
   btn.disabled = true;
   const body = { uid: f.uid, date: f.date, start: f.start, end: f.end, hours: r2(m / 60), loc: core.loc.on ? f.loc : "", place: core.place.on ? place : "", task: core.task.on ? task : "", extra: extraBody(f.extra), status: f.approve ? "approved" : "pending", createdAt: F.serverTimestamp(), addedBy: "owner" };
   if (f.approve) { body.approvedHours = r2(m / 60); body.approvedAt = F.serverTimestamp(); }
-  try { await F.addDoc(F.collection(db, "entries"), body); toast(f.approve ? "Entry added and approved" : "Entry added, waiting for approval"); const u = f.uid; addForm = { uid: u, date: "", start: "", end: "", loc: "", place: "", task: "", approve: true, extra: {} }; addOpen = false; if (document.activeElement) document.activeElement.blur(); render(); }
+  try { await F.addDoc(F.collection(db, "entries"), body); toast(f.approve ? "Entry added and approved" : "Entry added, waiting for approval"); const u = f.uid; if (more) { addForm = { ...f, start: "", end: "" }; addOpen = true; addErr = ""; } else { addForm = { uid: u, date: "", start: "", end: "", loc: "", place: "", task: "", approve: true, extra: {} }; addOpen = false; } if (document.activeElement) document.activeElement.blur(); render(); }
   catch (e) { addErr = errMsg(e); btn.disabled = false; render(); }
 }
 
